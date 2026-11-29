@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioConstants
+import com.example.network.ChannelSource
 import com.example.network.DiscoveredChannel
 import com.example.network.NsdDiscoveryManager
 import com.example.service.AudioReceiverService
@@ -21,6 +22,10 @@ enum class AppMode {
     SENDER, RECEIVER, CHANNELS
 }
 
+enum class ReceiverSourceType {
+    PHONE_NETWORK, COMPUTER
+}
+
 class AudioBridgeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("audio_bridge_prefs", Context.MODE_PRIVATE)
@@ -29,7 +34,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     private val _selectedMode = MutableStateFlow(
         try {
             AppMode.valueOf(prefs.getString("pref_active_mode", AppMode.SENDER.name) ?: AppMode.SENDER.name)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             AppMode.SENDER
         }
     )
@@ -37,6 +42,21 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _targetIp = MutableStateFlow(prefs.getString("pref_target_ip", "") ?: "")
     val targetIp: StateFlow<String> = _targetIp.asStateFlow()
+
+    private val _pcIp = MutableStateFlow(prefs.getString("pref_pc_ip", "") ?: "")
+    val pcIp: StateFlow<String> = _pcIp.asStateFlow()
+
+    private val _receiverSourceType = MutableStateFlow(
+        try {
+            ReceiverSourceType.valueOf(
+                prefs.getString("pref_receiver_source", ReceiverSourceType.PHONE_NETWORK.name)
+                    ?: ReceiverSourceType.PHONE_NETWORK.name
+            )
+        } catch (_: Exception) {
+            ReceiverSourceType.PHONE_NETWORK
+        }
+    )
+    val receiverSourceType: StateFlow<ReceiverSourceType> = _receiverSourceType.asStateFlow()
 
     private val _targetPort = MutableStateFlow(prefs.getInt("pref_target_port", AudioConstants.DEFAULT_PORT).toString())
     val targetPort: StateFlow<String> = _targetPort.asStateFlow()
@@ -56,8 +76,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     )
     val channelName: StateFlow<String> = _channelName.asStateFlow()
 
-    // Tom de Teste e Fonte de Áudio
-    val isTestToneEnabled: StateFlow<Boolean> = AudioSenderService.isTestToneEnabled
+    // Fonte de Áudio do Emissor
     val audioSourceType: StateFlow<AudioSourceType> = AudioSenderService.audioSourceType
 
     // Canais Descobertos em Segundo Plano na Rede Local
@@ -67,13 +86,10 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
     // Flows expostos a partir dos Serviços
     val isTransmitting: StateFlow<Boolean> = AudioSenderService.isTransmitting
-    val senderAudioPeak: StateFlow<Float> = AudioSenderService.audioPeakLevel
-    val senderPacketsCount: StateFlow<Long> = AudioSenderService.packetsSentCount
     val senderError: StateFlow<String?> = AudioSenderService.errorMessage
 
     val isReceiving: StateFlow<Boolean> = AudioReceiverService.isReceiving
-    val receiverLatencyMs: StateFlow<Long> = AudioReceiverService.latencyMs
-    val receiverPacketLoss: StateFlow<Int> = AudioReceiverService.packetLossCount
+    val isReceiverConnecting: StateFlow<Boolean> = AudioReceiverService.isConnecting
     val receiverPacketsCount: StateFlow<Int> = AudioReceiverService.totalReceivedCount
     val receiverError: StateFlow<String?> = AudioReceiverService.errorMessage
 
@@ -82,12 +98,13 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         nsdDiscoveryManager.startDiscovery()
     }
 
-    fun setTestToneEnabled(enabled: Boolean) {
-        AudioSenderService.setTestToneEnabled(enabled)
-    }
-
     fun setAudioSourceType(type: AudioSourceType) {
         AudioSenderService.setAudioSourceType(type)
+    }
+
+    fun setReceiverSourceType(type: ReceiverSourceType) {
+        _receiverSourceType.value = type
+        prefs.edit().putString("pref_receiver_source", type.name).apply()
     }
 
     fun selectMode(mode: AppMode) {
@@ -104,7 +121,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         _isPublicMode.value = isPublic
         prefs.edit().putBoolean("pref_public_mode", isPublic).apply()
 
-        if (isReceiving.value) {
+        if (isReceiving.value && _receiverSourceType.value == ReceiverSourceType.PHONE_NETWORK) {
             if (isPublic) {
                 val port = _targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
                 nsdDiscoveryManager.startAnnouncement(_channelName.value, port)
@@ -118,29 +135,36 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         _channelName.value = name
         prefs.edit().putString("pref_channel_name", name).apply()
 
-        if (isReceiving.value && _isPublicMode.value) {
+        if (isReceiving.value && _isPublicMode.value && _receiverSourceType.value == ReceiverSourceType.PHONE_NETWORK) {
             val port = _targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
             nsdDiscoveryManager.startAnnouncement(name, port)
         }
     }
 
     fun selectDiscoveredChannel(channel: DiscoveredChannel) {
-        setTargetIp(channel.ip)
         setTargetPort(channel.port.toString())
-        selectMode(AppMode.SENDER)
+        if (channel.source == ChannelSource.PC) {
+            setPcIp(channel.ip)
+            setReceiverSourceType(ReceiverSourceType.COMPUTER)
+            selectMode(AppMode.RECEIVER)
+        } else {
+            setTargetIp(channel.ip)
+            selectMode(AppMode.SENDER)
+        }
     }
 
     fun startChannelDiscovery() {
         nsdDiscoveryManager.startDiscovery()
     }
 
-    fun stopChannelDiscovery() {
-        nsdDiscoveryManager.stopDiscovery()
-    }
-
     fun setTargetIp(ip: String) {
         _targetIp.value = ip
         prefs.edit().putString("pref_target_ip", ip).apply()
+    }
+
+    fun setPcIp(ip: String) {
+        _pcIp.value = ip
+        prefs.edit().putString("pref_pc_ip", ip).apply()
     }
 
     fun setTargetPort(portStr: String) {
@@ -167,6 +191,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
         val intent = Intent(context, AudioSenderService::class.java).apply {
             action = AudioConstants.ACTION_START_SENDER
+            putExtra(AudioConstants.EXTRA_AUDIO_SOURCE, audioSourceType.value.name)
             putExtra(AudioConstants.EXTRA_RESULT_CODE, resultCode)
             if (resultData != null) {
                 putExtra(AudioConstants.EXTRA_RESULT_DATA, resultData)
@@ -188,14 +213,18 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     fun startReceiver() {
         val context = getApplication<Application>()
         val port = _targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+        val isPcSource = _receiverSourceType.value == ReceiverSourceType.COMPUTER
 
         val intent = Intent(context, AudioReceiverService::class.java).apply {
             action = AudioConstants.ACTION_START_RECEIVER
             putExtra(AudioConstants.EXTRA_LISTEN_PORT, port)
+            if (isPcSource) {
+                putExtra(AudioConstants.EXTRA_PC_IP, _pcIp.value.trim())
+            }
         }
         context.startForegroundService(intent)
 
-        if (_isPublicMode.value) {
+        if (!isPcSource && _isPublicMode.value) {
             nsdDiscoveryManager.startAnnouncement(_channelName.value, port)
         }
     }

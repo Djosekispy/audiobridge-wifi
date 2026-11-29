@@ -1,11 +1,14 @@
 package com.example.service
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -16,14 +19,17 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.audio.AudioConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,12 +45,12 @@ enum class AudioSourceType {
 }
 
 /**
- * Serviço de Foreground para capturar o áudio do sistema ou do microfone
- * e transmiti-lo em tempo real via rede UDP para o receptor.
+ * Serviço em primeiro plano responsável por capturar o áudio do microfone ou do sistema
+ * através da classe AudioRecord e transmiti-lo em tempo real via pacotes UDP.
  */
 class AudioSenderService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var captureJob: Job? = null
 
     private var mediaProjection: MediaProjection? = null
@@ -101,7 +107,15 @@ class AudioSenderService : Service() {
         }
 
         if (action == AudioConstants.ACTION_START_SENDER) {
+            val sourceName = intent.getStringExtra(AudioConstants.EXTRA_AUDIO_SOURCE)
+            if (sourceName != null) {
+                runCatching { AudioSourceType.valueOf(sourceName) }.getOrNull()?.let {
+                    _audioSourceType.value = it
+                }
+            }
+
             val resultCode = intent.getIntExtra(AudioConstants.EXTRA_RESULT_CODE, -1)
+            @Suppress("DEPRECATION")
             val resultData = intent.getParcelableExtra<Intent>(AudioConstants.EXTRA_RESULT_DATA)
             val targetIp = intent.getStringExtra(AudioConstants.EXTRA_TARGET_IP)?.trim() ?: ""
             val targetPort = intent.getIntExtra(AudioConstants.EXTRA_TARGET_PORT, AudioConstants.DEFAULT_PORT)
@@ -112,24 +126,42 @@ class AudioSenderService : Service() {
                 return START_NOT_STICKY
             }
 
-            startForegroundServiceNotification()
-            startAudioCaptureAndStream(resultCode, resultData, targetIp, targetPort)
+            startForegroundServiceNotification(_audioSourceType.value)
+            startAudioCaptureAndStream(resultCode, resultData, targetIp, targetPort, _audioSourceType.value)
         }
 
         return START_STICKY
     }
 
-    private fun startForegroundServiceNotification() {
-        val notification = createNotification("AudioBridge: Transmissão Ativa")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val serviceType = if (_audioSourceType.value == AudioSourceType.MICROPHONE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            }
-            startForeground(NOTIFICATION_ID, notification, serviceType)
+    private fun startForegroundServiceNotification(sourceType: AudioSourceType) {
+        val contentText = if (sourceType == AudioSourceType.MICROPHONE) {
+            "AudioBridge: Microfone em direto"
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            "AudioBridge: Transmissão de áudio ativa"
+        }
+        val notification = createNotification(contentText)
+
+        if (sourceType == AudioSourceType.MICROPHONE) {
+            // No Android 11+ (API 30+), declara explicitamente o tipo microfone; no Android 10 usa notificação padrão
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         }
     }
 
@@ -155,67 +187,75 @@ class AudioSenderService : Service() {
         }
     }
 
-    private fun createMicrophoneRecord(bufferSize: Int): Pair<AudioRecord?, Boolean /* isMono */> {
-        // 1. Tenta formato Estéreo
-        try {
-            val minStereo = AudioRecord.getMinBufferSize(
-                AudioConstants.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioConstants.AUDIO_FORMAT
-            )
-            if (minStereo > 0) {
-                val bufSize = Math.max(minStereo, bufferSize)
-                val rec = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    AudioConstants.SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_STEREO,
-                    AudioConstants.AUDIO_FORMAT,
-                    bufSize
-                )
-                if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                    Log.d(TAG, "AudioRecord inicializado com sucesso em Modo Estéreo.")
-                    return Pair(rec, false)
-                }
-                rec.release()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Gravação do microfone em Estéreo falhou, a tentar Mono...", e)
+    /**
+     * Inicializa o AudioRecord para captura estável do microfone em tempo real,
+     * configurando o buffer de streaming e aplicando fallback automático de Estéreo para Mono.
+     */
+    @SuppressLint("MissingPermission")
+    private fun createMicrophoneAudioRecord(): Pair<AudioRecord?, Boolean> {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            _errorMessage.value = "Permissão RECORD_AUDIO não concedida."
+            return Pair(null, false)
         }
 
-        // 2. Fallback para Mono (suportado por todos os microfones Android)
-        try {
-            val minMono = AudioRecord.getMinBufferSize(
-                AudioConstants.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioConstants.AUDIO_FORMAT
-            )
-            if (minMono > 0) {
-                val bufSize = Math.max(minMono, bufferSize)
-                val rec = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
+        // 1. Tenta captura em Mono primeiro (mais estável e nativo para microfones Android), depois Estéreo se desejado;
+        // aqui tentamos Estéreo e caímos para Mono, ou Mono diretamente para máxima estabilidade em streaming de voz.
+        // Usar Mono primeiro garante menor latência de hardware e compatibilidade universal em todos os dispositivos.
+        val configs = listOf(
+            Pair(AudioFormat.CHANNEL_IN_MONO, true),
+            Pair(AudioFormat.CHANNEL_IN_STEREO, false)
+        )
+
+        for ((channelMask, isMono) in configs) {
+            try {
+                val minBuffer = AudioRecord.getMinBufferSize(
                     AudioConstants.SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioConstants.AUDIO_FORMAT,
-                    bufSize
+                    channelMask,
+                    AudioConstants.AUDIO_FORMAT
                 )
-                if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                    Log.d(TAG, "AudioRecord inicializado com sucesso em Modo Mono.")
-                    return Pair(rec, true)
+                if (minBuffer <= 0) continue
+
+                // Buffer dimensionado para múltiplos de pacotes de 20ms, evitando falhas e jitter na captura
+                val frameBytes = if (isMono) AudioConstants.PAYLOAD_SIZE_BYTES / 2 else AudioConstants.PAYLOAD_SIZE_BYTES
+                val bufferSize = maxOf(minBuffer * 2, frameBytes * 6)
+
+                val record = AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.MIC)
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioConstants.AUDIO_FORMAT)
+                            .setSampleRate(AudioConstants.SAMPLE_RATE)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+
+                if (record.state == AudioRecord.STATE_INITIALIZED) {
+                    Log.d(TAG, "AudioRecord do microfone inicializado (isMono=$isMono, buffer=$bufferSize bytes)")
+                    return Pair(record, isMono)
                 }
-                rec.release()
+                record.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Falha ao inicializar AudioRecord (isMono=$isMono): ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Gravação do microfone em Mono também falhou.", e)
         }
 
         return Pair(null, false)
     }
 
+    @SuppressLint("MissingPermission")
     private fun startAudioCaptureAndStream(
         resultCode: Int,
         resultData: Intent?,
         targetIp: String,
-        targetPort: Int
+        targetPort: Int,
+        sourceType: AudioSourceType
     ) {
         captureJob?.cancel()
         _errorMessage.value = null
@@ -223,31 +263,24 @@ class AudioSenderService : Service() {
 
         captureJob = serviceScope.launch {
             try {
-                val minBufferSize = AudioRecord.getMinBufferSize(
-                    AudioConstants.SAMPLE_RATE,
-                    AudioConstants.CHANNEL_CONFIG_IN,
-                    AudioConstants.AUDIO_FORMAT
-                )
-                val bufferSize = Math.max(minBufferSize, AudioConstants.PAYLOAD_SIZE_BYTES * 4)
-
                 var isMonoCapture = false
                 val record: AudioRecord?
 
-                if (_audioSourceType.value == AudioSourceType.MICROPHONE) {
-                    // Captura do Microfone com Fallback Estéreo -> Mono
-                    val micPair = createMicrophoneRecord(bufferSize)
+                if (sourceType == AudioSourceType.MICROPHONE) {
+                    val micPair = createMicrophoneAudioRecord()
                     record = micPair.first
                     isMonoCapture = micPair.second
 
                     if (record == null) {
-                        _errorMessage.value = "Não foi possível aceder ao microfone do dispositivo."
+                        if (_errorMessage.value == null) {
+                            _errorMessage.value = "Não foi possível inicializar o microfone."
+                        }
                         stopSelf()
                         return@launch
                     }
                 } else {
-                    // Captura do Áudio Interno do Sistema via MediaProjection
                     if (resultData == null || resultCode != -1) {
-                        _errorMessage.value = "Permissão de captura de ecrã/áudio necessária."
+                        _errorMessage.value = "Permissão de captura de áudio do sistema necessária."
                         stopSelf()
                         return@launch
                     }
@@ -269,6 +302,13 @@ class AudioSenderService : Service() {
                     }
                     projectionCallback = callback
                     projection.registerCallback(callback, Handler(Looper.getMainLooper()))
+
+                    val minBufferSize = AudioRecord.getMinBufferSize(
+                        AudioConstants.SAMPLE_RATE,
+                        AudioConstants.CHANNEL_CONFIG_IN,
+                        AudioConstants.AUDIO_FORMAT
+                    )
+                    val bufferSize = maxOf(minBufferSize * 2, AudioConstants.PAYLOAD_SIZE_BYTES * 6)
 
                     val configBuilder = AudioPlaybackCaptureConfiguration.Builder(projection)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -303,6 +343,12 @@ class AudioSenderService : Service() {
                 val targetAddress = InetAddress.getByName(targetIp)
 
                 record.startRecording()
+                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    _errorMessage.value = "O microfone está ocupado ou indisponível."
+                    stopSelf()
+                    return@launch
+                }
+
                 _isTransmitting.value = true
 
                 val payloadBuffer = ByteArray(AudioConstants.PAYLOAD_SIZE_BYTES)
@@ -319,7 +365,6 @@ class AudioSenderService : Service() {
                     var bytesRead = 0
 
                     if (_isTestToneEnabled.value) {
-                        // Tom de teste 440Hz
                         var i = 0
                         while (i < payloadBuffer.size - 3) {
                             val sampleVal = (sin(2.0 * Math.PI * toneFrequency * toneSampleIndex / toneSampleRate) * 16000.0).toInt()
@@ -335,8 +380,8 @@ class AudioSenderService : Service() {
                         bytesRead = payloadBuffer.size
                         Thread.sleep(AudioConstants.DURATION_MS_PER_PACKET.toLong())
                     } else if (isMonoCapture) {
-                        // Captura Mono e converte para Estéreo duplicando amostras
-                        val readResult = record.read(monoReadBuffer, 0, monoReadBuffer.size)
+                        // Leitura bloqueante para garantir blocos completos e estáveis de 20ms do microfone
+                        val readResult = record.read(monoReadBuffer, 0, monoReadBuffer.size, AudioRecord.READ_BLOCKING)
                         if (readResult > 0) {
                             var monoIdx = 0
                             var stereoIdx = 0
@@ -344,10 +389,9 @@ class AudioSenderService : Service() {
                                 val b1 = monoReadBuffer[monoIdx]
                                 val b2 = monoReadBuffer[monoIdx + 1]
 
-                                // Canal Esquerdo
+                                // Converte Mono para Estéreo mantendo compatibilidade com o Receptor
                                 payloadBuffer[stereoIdx] = b1
                                 payloadBuffer[stereoIdx + 1] = b2
-                                // Canal Direito
                                 payloadBuffer[stereoIdx + 2] = b1
                                 payloadBuffer[stereoIdx + 3] = b2
 
@@ -355,12 +399,19 @@ class AudioSenderService : Service() {
                                 stereoIdx += 4
                             }
                             bytesRead = stereoIdx
+                        } else if (readResult < 0) {
+                            Log.e(TAG, "Erro na leitura do AudioRecord (Mono): $readResult")
+                            _errorMessage.value = "Falha na captura do microfone (código $readResult)."
+                            break
                         }
                     } else {
-                        // Captura Estéreo Directa
-                        val readResult = record.read(payloadBuffer, 0, payloadBuffer.size)
+                        val readResult = record.read(payloadBuffer, 0, payloadBuffer.size, AudioRecord.READ_BLOCKING)
                         if (readResult > 0) {
                             bytesRead = readResult
+                        } else if (readResult < 0) {
+                            Log.e(TAG, "Erro na leitura do AudioRecord (Estéreo): $readResult")
+                            _errorMessage.value = "Falha na captura de áudio (código $readResult)."
+                            break
                         }
                     }
 
@@ -389,7 +440,9 @@ class AudioSenderService : Service() {
 
             } catch (e: Exception) {
                 Log.e(TAG, "Erro na transmissão de áudio", e)
-                _errorMessage.value = "Erro na transmissão: ${e.localizedMessage}"
+                if (_isTransmitting.value) {
+                    _errorMessage.value = "Erro na transmissão: ${e.localizedMessage}"
+                }
             } finally {
                 cleanupResources()
             }
@@ -413,12 +466,15 @@ class AudioSenderService : Service() {
     private fun stopTransmission() {
         _isTransmitting.value = false
         cleanupResources()
+        captureJob?.cancel()
+        captureJob = null
     }
 
+    @Synchronized
     private fun cleanupResources() {
         try {
             audioRecord?.let {
-                if (it.state == AudioRecord.STATE_INITIALIZED) {
+                if (it.state == AudioRecord.STATE_INITIALIZED && it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     it.stop()
                 }
                 it.release()
@@ -450,7 +506,7 @@ class AudioSenderService : Service() {
 
     override fun onDestroy() {
         stopTransmission()
-        serviceScope.launch { captureJob?.cancel() }
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

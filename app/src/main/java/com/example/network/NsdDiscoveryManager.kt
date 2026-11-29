@@ -5,22 +5,36 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.util.Log
+import com.example.audio.AudioConstants
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.SocketTimeoutException
+
+enum class ChannelSource {
+    PHONE,
+    PC
+}
 
 data class DiscoveredChannel(
     val name: String,
     val ip: String,
     val port: Int,
+    val source: ChannelSource = ChannelSource.PHONE,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
 /**
- * Gestor de Descoberta de Serviços na Rede Local via NsdManager (mDNS/DNS-SD).
- * Permite que Receptores em Modo Público anunciem a sua presença e que Emissores
- * descubram canais de transmissão disponíveis sem introduzir IPs manualmente.
+ * Gestor de Descoberta de Serviços na Rede Local via NsdManager (mDNS) e Beacon UDP.
+ * Descobre tanto telemóveis Receptores como computadores a transmitir áudio na mesma rede.
  */
 class NsdDiscoveryManager(context: Context) {
 
@@ -28,9 +42,14 @@ class NsdDiscoveryManager(context: Context) {
     private val nsdManager = applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
+    private val discoveryScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var beaconJob: Job? = null
+    private var beaconSocket: DatagramSocket? = null
+
     private var multicastLock: WifiManager.MulticastLock? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var phoneDiscoveryListener: NsdManager.DiscoveryListener? = null
+    private var pcDiscoveryListener: NsdManager.DiscoveryListener? = null
 
     private val _discoveredChannels = MutableStateFlow<List<DiscoveredChannel>>(emptyList())
     val discoveredChannels: StateFlow<List<DiscoveredChannel>> = _discoveredChannels.asStateFlow()
@@ -42,7 +61,9 @@ class NsdDiscoveryManager(context: Context) {
     val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
 
     companion object {
-        const val SERVICE_TYPE = "_audiobridge._udp."
+        const val SERVICE_TYPE_PHONE = "_audiobridge._udp."
+        const val SERVICE_TYPE_PC = "_audiobridge-pc._tcp."
+        private const val BEACON_PREFIX = "AUDIOBRIDGE_PC|"
         private const val TAG = "NsdDiscoveryManager"
     }
 
@@ -54,13 +75,13 @@ class NsdDiscoveryManager(context: Context) {
 
         val serviceInfo = NsdServiceInfo().apply {
             serviceName = channelName.ifBlank { "Canal AudioBridge" }
-            serviceType = SERVICE_TYPE
+            serviceType = SERVICE_TYPE_PHONE
             setPort(port)
         }
 
         registrationListener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(NsdServiceInfo: NsdServiceInfo) {
-                Log.d(TAG, "Serviço anunciado com sucesso: ${NsdServiceInfo.serviceName}")
+            override fun onServiceRegistered(nsdServiceInfo: NsdServiceInfo) {
+                Log.d(TAG, "Serviço anunciado com sucesso: ${nsdServiceInfo.serviceName}")
                 _isAnnouncing.value = true
             }
 
@@ -82,20 +103,20 @@ class NsdDiscoveryManager(context: Context) {
         try {
             nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Erro ao registar serviço NSD", e)
             _isAnnouncing.value = false
         }
     }
 
     /**
-     * Pára o anúncio do IP na rede local (Modo Privado ou Desativado).
+     * Pára o anúncio do IP na rede local.
      */
     fun stopAnnouncement() {
         registrationListener?.let {
             try {
                 nsdManager.unregisterService(it)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w(TAG, "Erro ao remover registo NSD: ${e.message}")
             }
         }
         registrationListener = null
@@ -103,62 +124,69 @@ class NsdDiscoveryManager(context: Context) {
     }
 
     /**
-     * Procura por canais de receptores públicos disponíveis na rede Wi-Fi local.
+     * Procura receptores (telemóveis) e servidores de áudio (computadores) na rede local.
      */
     fun startDiscovery() {
         stopDiscovery()
         _discoveredChannels.value = emptyList()
 
         acquireMulticastLock()
+        _isDiscovering.value = true
 
-        discoveryListener = object : NsdManager.DiscoveryListener {
+        // 1. Descoberta mDNS de Telemóveis Receptores
+        phoneDiscoveryListener = createDiscoveryListener(ChannelSource.PHONE)
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE_PHONE, NsdManager.PROTOCOL_DNS_SD, phoneDiscoveryListener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Erro ao iniciar procura NSD (Telemóvel): ${e.message}")
+        }
+
+        // 2. Descoberta mDNS de Computadores
+        pcDiscoveryListener = createDiscoveryListener(ChannelSource.PC)
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE_PC, NsdManager.PROTOCOL_DNS_SD, pcDiscoveryListener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Erro ao iniciar procura NSD (PC): ${e.message}")
+        }
+
+        // 3. Escuta de Beacons UDP na porta 5001 (anúncios simples enviados pelo script do PC)
+        startPcBeaconListener()
+    }
+
+    private fun createDiscoveryListener(source: ChannelSource): NsdManager.DiscoveryListener {
+        return object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
-                Log.d(TAG, "Procura de canais NSD iniciada.")
                 _isDiscovering.value = true
             }
 
             override fun onServiceFound(service: NsdServiceInfo) {
-                Log.d(TAG, "Canal encontrado: ${service.serviceName}")
                 if (service.serviceType.contains("audiobridge")) {
-                    resolveService(service)
+                    resolveService(service, source)
                 }
             }
 
             override fun onServiceLost(service: NsdServiceInfo) {
-                Log.d(TAG, "Canal perdido: ${service.serviceName}")
                 removeChannelByName(service.serviceName)
             }
 
-            override fun onDiscoveryStopped(serviceType: String) {
-                Log.d(TAG, "Procura de canais NSD parada.")
-                _isDiscovering.value = false
-            }
+            override fun onDiscoveryStopped(serviceType: String) {}
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Falha ao iniciar procura NSD: $errorCode")
-                stopDiscovery()
+                Log.w(TAG, "Falha NSD ($serviceType): $errorCode")
             }
 
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                Log.e(TAG, "Falha ao parar procura NSD: $errorCode")
-            }
-        }
-
-        try {
-            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            _isDiscovering.value = false
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
     }
 
-    private fun resolveService(service: NsdServiceInfo) {
+    private fun resolveService(service: NsdServiceInfo, source: ChannelSource) {
         val resolveListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                Log.e(TAG, "Falha ao resolver canal: $errorCode")
+                Log.w(TAG, "Falha ao resolver canal: $errorCode")
             }
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                @Suppress("DEPRECATION")
                 val host: InetAddress? = serviceInfo.host
                 val port = serviceInfo.port
                 val name = serviceInfo.serviceName
@@ -166,7 +194,14 @@ class NsdDiscoveryManager(context: Context) {
                 if (host != null) {
                     val ip = host.hostAddress ?: ""
                     if (ip.isNotBlank() && !ip.startsWith("127.")) {
-                        addOrUpdateChannel(DiscoveredChannel(name = name, ip = ip, port = port))
+                        addOrUpdateChannel(
+                            DiscoveredChannel(
+                                name = name,
+                                ip = ip,
+                                port = port,
+                                source = source
+                            )
+                        )
                     }
                 }
             }
@@ -175,14 +210,67 @@ class NsdDiscoveryManager(context: Context) {
         try {
             nsdManager.resolveService(service, resolveListener)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "Erro ao resolver NSD: ${e.message}")
+        }
+    }
+
+    /**
+     * Escuta pacotes UDP broadcast na porta 5001 emitidos pelo cliente no computador.
+     * Formato: "AUDIOBRIDGE_PC|<nome_pc>|<porta>"
+     */
+    private fun startPcBeaconListener() {
+        beaconJob?.cancel()
+        beaconJob = discoveryScope.launch {
+            try {
+                val socket = DatagramSocket(AudioConstants.DISCOVERY_BEACON_PORT).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 2000
+                }
+                beaconSocket = socket
+
+                val buffer = ByteArray(512)
+                val packet = DatagramPacket(buffer, buffer.size)
+
+                while (_isDiscovering.value) {
+                    try {
+                        socket.receive(packet)
+                        val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
+                        if (msg.startsWith(BEACON_PREFIX)) {
+                            val parts = msg.removePrefix(BEACON_PREFIX).split("|")
+                            val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
+                            val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+                            val senderIp = packet.address?.hostAddress ?: ""
+
+                            if (senderIp.isNotBlank() && !senderIp.startsWith("127.")) {
+                                addOrUpdateChannel(
+                                    DiscoveredChannel(
+                                        name = pcName,
+                                        ip = senderIp,
+                                        port = port,
+                                        source = ChannelSource.PC
+                                    )
+                                )
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // Verifica periodicamente se a descoberta continua ativa
+                    } catch (e: Exception) {
+                        if (_isDiscovering.value) {
+                            Log.w(TAG, "Erro ao ler beacon do PC: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Porta de beacon UDP ocupada ou indisponível: ${e.message}")
+            }
         }
     }
 
     @Synchronized
     private fun addOrUpdateChannel(channel: DiscoveredChannel) {
         val current = _discoveredChannels.value.toMutableList()
-        current.removeAll { it.name == channel.name || it.ip == channel.ip }
+        current.removeAll { (it.ip == channel.ip && it.source == channel.source) || it.name == channel.name }
         current.add(channel)
         _discoveredChannels.value = current
     }
@@ -198,15 +286,29 @@ class NsdDiscoveryManager(context: Context) {
      * Pára a procura por canais de rede.
      */
     fun stopDiscovery() {
-        discoveryListener?.let {
+        _isDiscovering.value = false
+
+        phoneDiscoveryListener?.let {
             try {
                 nsdManager.stopServiceDiscovery(it)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            } catch (_: Exception) {}
         }
-        discoveryListener = null
-        _isDiscovering.value = false
+        phoneDiscoveryListener = null
+
+        pcDiscoveryListener?.let {
+            try {
+                nsdManager.stopServiceDiscovery(it)
+            } catch (_: Exception) {}
+        }
+        pcDiscoveryListener = null
+
+        beaconJob?.cancel()
+        beaconJob = null
+        try {
+            beaconSocket?.close()
+        } catch (_: Exception) {}
+        beaconSocket = null
+
         releaseMulticastLock()
     }
 
@@ -219,7 +321,7 @@ class NsdDiscoveryManager(context: Context) {
             }
             multicastLock?.acquire()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "MulticastLock indisponível: ${e.message}")
         }
     }
 
@@ -229,7 +331,7 @@ class NsdDiscoveryManager(context: Context) {
                 if (it.isHeld) it.release()
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "Erro ao libertar MulticastLock: ${e.message}")
         }
     }
 }

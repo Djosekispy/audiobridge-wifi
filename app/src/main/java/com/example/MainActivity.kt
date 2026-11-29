@@ -3,7 +3,6 @@ package com.example
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -21,23 +20,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CellTower
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.SpeakerPhone
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -165,6 +155,8 @@ fun AudioBridgeApp(
 ) {
     val selectedMode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val targetIp by viewModel.targetIp.collectAsStateWithLifecycle()
+    val pcIp by viewModel.pcIp.collectAsStateWithLifecycle()
+    val receiverSourceType by viewModel.receiverSourceType.collectAsStateWithLifecycle()
     val localIp by viewModel.localIp.collectAsStateWithLifecycle()
     val receiverVolume by viewModel.receiverVolume.collectAsStateWithLifecycle()
 
@@ -179,6 +171,7 @@ fun AudioBridgeApp(
     val senderError by viewModel.senderError.collectAsStateWithLifecycle()
 
     val isReceiving by viewModel.isReceiving.collectAsStateWithLifecycle()
+    val isReceiverConnecting by viewModel.isReceiverConnecting.collectAsStateWithLifecycle()
     val receiverPackets by viewModel.receiverPacketsCount.collectAsStateWithLifecycle()
     val receiverError by viewModel.receiverError.collectAsStateWithLifecycle()
 
@@ -186,19 +179,11 @@ fun AudioBridgeApp(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
-                        Text(
-                            text = "AudioBridge",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp
+                    )
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -212,131 +197,42 @@ fun AudioBridgeApp(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
+            // Seletor de abas leve e limpo (apenas texto)
+            Row(
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = 440.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(4.dp)
+                    .padding(horizontal = 24.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .padding(3.dp)
                     .testTag("mode_tab_row")
             ) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    val isSenderSelected = selectedMode == AppMode.SENDER
-                    val senderBgColor by animateColorAsState(
-                        targetValue = if (isSenderSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                        label = "senderBg"
-                    )
-                    val senderTextColor by animateColorAsState(
-                        targetValue = if (isSenderSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        label = "senderText"
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(senderBgColor)
-                            .clickable { viewModel.selectMode(AppMode.SENDER) }
-                            .testTag("sender_tab")
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.CellTower,
-                                contentDescription = null,
-                                tint = senderTextColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.sender_mode),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = senderTextColor
-                            )
-                        }
-                    }
-
-                    val isReceiverSelected = selectedMode == AppMode.RECEIVER
-                    val receiverBgColor by animateColorAsState(
-                        targetValue = if (isReceiverSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                        label = "receiverBg"
-                    )
-                    val receiverTextColor by animateColorAsState(
-                        targetValue = if (isReceiverSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        label = "receiverText"
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(receiverBgColor)
-                            .clickable { viewModel.selectMode(AppMode.RECEIVER) }
-                            .testTag("receiver_tab")
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.SpeakerPhone,
-                                contentDescription = null,
-                                tint = receiverTextColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.receiver_mode),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = receiverTextColor
-                            )
-                        }
-                    }
-
-                    val isChannelsSelected = selectedMode == AppMode.CHANNELS
-                    val channelsBgColor by animateColorAsState(
-                        targetValue = if (isChannelsSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                        label = "channelsBg"
-                    )
-                    val channelsTextColor by animateColorAsState(
-                        targetValue = if (isChannelsSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        label = "channelsText"
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(channelsBgColor)
-                            .clickable { viewModel.selectMode(AppMode.CHANNELS) }
-                            .testTag("channels_tab")
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Public,
-                                contentDescription = null,
-                                tint = channelsTextColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Canais",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = channelsTextColor
-                            )
-                        }
-                    }
-                }
+                ModeTabItem(
+                    label = stringResource(R.string.sender_mode),
+                    selected = selectedMode == AppMode.SENDER,
+                    onClick = { viewModel.selectMode(AppMode.SENDER) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sender_tab")
+                )
+                ModeTabItem(
+                    label = stringResource(R.string.receiver_mode),
+                    selected = selectedMode == AppMode.RECEIVER,
+                    onClick = { viewModel.selectMode(AppMode.RECEIVER) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("receiver_tab")
+                )
+                ModeTabItem(
+                    label = "Canais",
+                    selected = selectedMode == AppMode.CHANNELS,
+                    onClick = { viewModel.selectMode(AppMode.CHANNELS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("channels_tab")
+                )
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
 
             Crossfade(
                 targetState = selectedMode,
@@ -359,19 +255,23 @@ fun AudioBridgeApp(
                     AppMode.RECEIVER -> {
                         ReceiverScreen(
                             localIp = localIp,
+                            receiverSourceType = receiverSourceType,
+                            pcIp = pcIp,
                             isReceiving = isReceiving,
+                            isConnecting = isReceiverConnecting,
                             volume = receiverVolume,
                             packetsCount = receiverPackets,
                             errorMessage = receiverError,
                             isPublicMode = isPublicMode,
                             channelName = channelName,
                             isAnnouncing = isAnnouncing,
+                            onReceiverSourceChange = viewModel::setReceiverSourceType,
+                            onPcIpChange = viewModel::setPcIp,
                             onVolumeChange = viewModel::setReceiverVolume,
                             onPublicModeToggle = viewModel::setPublicMode,
                             onChannelNameChange = viewModel::setChannelName,
                             onStartClick = onRequestStartReceiver,
-                            onStopClick = onRequestStopReceiver,
-                            onRefreshIp = viewModel::refreshLocalIp
+                            onStopClick = onRequestStopReceiver
                         )
                     }
                     AppMode.CHANNELS -> {
@@ -379,6 +279,7 @@ fun AudioBridgeApp(
                             discoveredChannels = discoveredChannels,
                             isDiscovering = isDiscovering,
                             selectedIp = targetIp,
+                            selectedPcIp = pcIp,
                             onSelectChannel = viewModel::selectDiscoveredChannel,
                             onRefresh = viewModel::startChannelDiscovery
                         )
@@ -386,5 +287,38 @@ fun AudioBridgeApp(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ModeTabItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        label = "tabBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "tabText"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 13.sp,
+            color = textColor
+        )
     }
 }

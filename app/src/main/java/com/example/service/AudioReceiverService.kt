@@ -10,6 +10,8 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -21,31 +23,47 @@ import com.example.audio.JitterBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Serviço de Foreground para receber os pacotes UDP de áudio, processá-los
- * através do JitterBuffer e reproduzi-los com AudioTrack.
+ * Serviço de Foreground para receber áudio por UDP/TCP (de outro telemóvel ou do PC)
+ * ou ligar-se directamente a um servidor de áudio no computador via TCP,
+ * reproduzindo com AudioTrack em modo de baixa latência.
  */
 class AudioReceiverService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var receiveJob: Job? = null
     private var playbackJob: Job? = null
+    private var tcpServerJob: Job? = null
+    private var pcClientJob: Job? = null
 
     private var audioTrack: AudioTrack? = null
     private var datagramSocket: DatagramSocket? = null
+    private var tcpServerSocket: ServerSocket? = null
+    private var tcpClientSocket: Socket? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
     private val jitterBuffer = JitterBuffer()
+    private val isTcpStreamingActive = AtomicBoolean(false)
 
     companion object {
         private const val TAG = "AudioReceiverService"
@@ -54,6 +72,9 @@ class AudioReceiverService : Service() {
 
         private val _isReceiving = MutableStateFlow(false)
         val isReceiving: StateFlow<Boolean> = _isReceiving.asStateFlow()
+
+        private val _isConnecting = MutableStateFlow(false)
+        val isConnecting: StateFlow<Boolean> = _isConnecting.asStateFlow()
 
         private val _volume = MutableStateFlow(1.0f)
         val volume: StateFlow<Float> = _volume.asStateFlow()
@@ -94,16 +115,28 @@ class AudioReceiverService : Service() {
 
         if (action == AudioConstants.ACTION_START_RECEIVER) {
             val listenPort = intent.getIntExtra(AudioConstants.EXTRA_LISTEN_PORT, AudioConstants.DEFAULT_PORT)
-            startForegroundServiceNotification()
+            val pcIp = intent.getStringExtra(AudioConstants.EXTRA_PC_IP)?.trim().orEmpty()
+
+            startForegroundServiceNotification(pcIp.isNotEmpty())
             acquireLocks()
-            startAudioReceiver(listenPort)
+
+            if (pcIp.isNotEmpty()) {
+                startPcClientReceiver(pcIp, listenPort)
+            } else {
+                startLocalNetworkReceiver(listenPort)
+            }
         }
 
         return START_STICKY
     }
 
-    private fun startForegroundServiceNotification() {
-        val notification = createNotification("AudioBridge: Receptor Ativo")
+    private fun startForegroundServiceNotification(isPcMode: Boolean) {
+        val contentText = if (isPcMode) {
+            "AudioBridge: Ligado ao computador"
+        } else {
+            "AudioBridge: Receptor Ativo"
+        }
+        val notification = createNotification(contentText)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -138,42 +171,40 @@ class AudioReceiverService : Service() {
     }
 
     private fun acquireLocks() {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "AudioBridge::ReceiverWakeLock"
-        ).apply {
-            acquire(10 * 60 * 1000L)
+        if (wakeLock == null) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "AudioBridge::ReceiverWakeLock"
+            ).apply {
+                acquire()
+            }
         }
 
-        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        @Suppress("DEPRECATION")
-        wifiLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AudioBridge::WifiLock")
-        } else {
-            wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AudioBridge::WifiLock")
-        }.apply {
-            acquire()
+        if (wifiLock == null) {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AudioBridge::WifiLock")
+            } else {
+                wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AudioBridge::WifiLock")
+            }.apply {
+                acquire()
+            }
         }
     }
 
-    private fun startAudioReceiver(port: Int) {
-        stopReceiverJobs()
-        _errorMessage.value = null
-        jitterBuffer.reset()
-
-        // Inicialização robusta do AudioTrack
-        try {
+    private fun createAndStartAudioTrack(): AudioTrack? {
+        return try {
             val minBufferSize = AudioTrack.getMinBufferSize(
                 AudioConstants.SAMPLE_RATE,
                 AudioConstants.CHANNEL_CONFIG_OUT,
                 AudioConstants.AUDIO_FORMAT
             )
-            val bufferSize = Math.max(minBufferSize, AudioConstants.PAYLOAD_SIZE_BYTES * 8)
+            val bufferSize = maxOf(minBufferSize, AudioConstants.PAYLOAD_SIZE_BYTES * 4)
 
-            var track: AudioTrack? = null
-            try {
-                track = AudioTrack.Builder()
+            val track = try {
+                AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -191,9 +222,8 @@ class AudioReceiverService : Service() {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build()
-            } catch (e: Exception) {
-                // Fallback para modo de performance padrão caso LOW_LATENCY falhe
-                track = AudioTrack.Builder()
+            } catch (_: Exception) {
+                AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -215,9 +245,121 @@ class AudioReceiverService : Service() {
             track.play()
             track.setVolume(_volume.value)
             audioTrack = track
+            track
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao criar AudioTrack", e)
-            _errorMessage.value = "Erro ao criar AudioTrack: ${e.localizedMessage}"
+            _errorMessage.value = "Erro ao iniciar saída de áudio: ${e.localizedMessage}"
+            null
+        }
+    }
+
+    /**
+     * Cria um Socket TCP associado à interface Wi-Fi quando disponível (evita falhas
+     * quando os Dados Móveis estão activos em paralelo com uma rede Wi-Fi local).
+     */
+    private fun createTcpSocketForIp(targetIp: String): Socket {
+        if (!targetIp.startsWith("127.")) {
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val wifiNetwork = cm?.allNetworks?.firstOrNull { network ->
+                    val caps = cm.getNetworkCapabilities(network)
+                    caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                }
+                val wifiSocket = wifiNetwork?.socketFactory?.createSocket()
+                if (wifiSocket != null) {
+                    return wifiSocket
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Socket via ConnectivityManager Wi-Fi indisponível: ${e.message}")
+            }
+        }
+        return Socket()
+    }
+
+    /**
+     * Modo 1: Liga-se directamente ao servidor TCP do computador (Wi-Fi ou cabo USB via ADB)
+     * e reproduz o fluxo PCM 16-bit 44100 Hz Estéreo em tempo real.
+     */
+    private fun startPcClientReceiver(pcIp: String, port: Int) {
+        stopReceiverResourcesOnly()
+        _errorMessage.value = null
+        _totalReceivedCount.value = 0
+        _isConnecting.value = true
+        _isReceiving.value = true
+
+        val track = createAndStartAudioTrack()
+        if (track == null) {
+            _isConnecting.value = false
+            _isReceiving.value = false
+            stopSelf()
+            return
+        }
+
+        pcClientJob = serviceScope.launch {
+            try {
+                val socket = createTcpSocketForIp(pcIp).apply {
+                    tcpNoDelay = true
+                    receiveBufferSize = 64 * 1024
+                    soTimeout = 5000
+                }
+                tcpClientSocket = socket
+                socket.connect(InetSocketAddress(pcIp, port), 4000)
+
+                _isConnecting.value = false
+                isTcpStreamingActive.set(true)
+
+                streamPcmFromInputStream(socket.getInputStream(), track)
+
+                // Ligação terminada normalmente pelo computador
+                if (_isReceiving.value) {
+                    _errorMessage.value = "O computador encerrou a transmissão."
+                }
+            } catch (e: ConnectException) {
+                if (_isReceiving.value) {
+                    Log.e(TAG, "Ligação recusada pelo PC ($pcIp:$port)", e)
+                    _errorMessage.value = "Porta $port fechada em $pcIp. Inicie AudioBridge no PC."
+                }
+            } catch (e: SocketTimeoutException) {
+                if (_isReceiving.value) {
+                    Log.e(TAG, "Timeout ao ligar ao PC ($pcIp:$port)", e)
+                    _errorMessage.value = "Sem resposta de $pcIp:$port. Verifique a firewall do PC ou o IP."
+                }
+            } catch (e: NoRouteToHostException) {
+                if (_isReceiving.value) {
+                    Log.e(TAG, "Sem rota para o PC ($pcIp:$port)", e)
+                    _errorMessage.value = "$pcIp inacessível. Confirme se estão na mesma rede Wi-Fi."
+                }
+            } catch (e: UnknownHostException) {
+                if (_isReceiving.value) {
+                    Log.e(TAG, "Host desconhecido ($pcIp)", e)
+                    _errorMessage.value = "Endereço IP inválido ou inacessível: $pcIp."
+                }
+            } catch (e: Exception) {
+                if (_isReceiving.value) {
+                    Log.e(TAG, "Erro ao ligar ao PC ($pcIp:$port)", e)
+                    _errorMessage.value = "Não foi possível ligar a $pcIp:$port (${e.localizedMessage ?: "erro de rede"})."
+                }
+            } finally {
+                _isConnecting.value = false
+                isTcpStreamingActive.set(false)
+                stopReceiver()
+                stopSelf()
+            }
+        }
+    }
+
+    /**
+     * Modo 2: Escuta na rede local em UDP (outro telemóvel ou PC) e TCP (PC via Wi-Fi/USB).
+     */
+    private fun startLocalNetworkReceiver(port: Int) {
+        stopReceiverResourcesOnly()
+        _errorMessage.value = null
+        _totalReceivedCount.value = 0
+        _isConnecting.value = false
+        jitterBuffer.reset()
+
+        val track = createAndStartAudioTrack()
+        if (track == null) {
             stopSelf()
             return
         }
@@ -225,22 +367,23 @@ class AudioReceiverService : Service() {
         try {
             val socket = DatagramSocket(port).apply {
                 reuseAddress = true
-                receiveBufferSize = 1024 * 1024 // 1 MB buffer
-                soTimeout = 2000 // Timeout de 2s para nao bloquear infinitamente
+                receiveBufferSize = 1024 * 1024
+                soTimeout = 2000
             }
             datagramSocket = socket
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao abrir porta UDP $port", e)
-            _errorMessage.value = "Erro ao abrir porta UDP $port: ${e.localizedMessage}"
+            _errorMessage.value = "Erro ao abrir porta $port: ${e.localizedMessage}"
+            stopReceiver()
             stopSelf()
             return
         }
 
         _isReceiving.value = true
 
-        // Thread 1: Escuta pacotes UDP e guarda no JitterBuffer
+        // Thread UDP: recebe pacotes AudioBridge com cabeçalho de 8 bytes
         receiveJob = serviceScope.launch {
-            val buffer = ByteArray(AudioConstants.PACKET_SIZE_BYTES)
+            val buffer = ByteArray(8192)
             val packet = DatagramPacket(buffer, buffer.size)
 
             while (_isReceiving.value) {
@@ -260,7 +403,7 @@ class AudioReceiverService : Service() {
                         _totalReceivedCount.value = jitterBuffer.totalReceivedCount.get()
                         _packetLossCount.value = jitterBuffer.totalLostCount.get()
                     }
-                } catch (e: SocketTimeoutException) {
+                } catch (_: SocketTimeoutException) {
                     // Timeout normal quando não há pacotes a chegar
                 } catch (e: Exception) {
                     if (_isReceiving.value) {
@@ -270,11 +413,20 @@ class AudioReceiverService : Service() {
             }
         }
 
-        // Thread 2: Extrai do JitterBuffer e escreve no AudioTrack
+        // Thread de reprodução UDP (pausa automaticamente enquanto um cliente TCP estiver ativo)
         playbackJob = serviceScope.launch {
+            var lastAppliedVolume = _volume.value
             while (_isReceiving.value) {
-                val track = audioTrack ?: break
-                track.setVolume(_volume.value)
+                val currentVol = _volume.value
+                if (currentVol != lastAppliedVolume) {
+                    track.setVolume(currentVol)
+                    lastAppliedVolume = currentVol
+                }
+
+                if (isTcpStreamingActive.get()) {
+                    Thread.sleep(20)
+                    continue
+                }
 
                 val pcmData = jitterBuffer.pollNextPayload()
                 if (pcmData.isNotEmpty()) {
@@ -282,25 +434,117 @@ class AudioReceiverService : Service() {
                 }
             }
         }
+
+        // Thread TCP Server: permite que um PC envie áudio em bruto directamente para o telemóvel via TCP
+        tcpServerJob = serviceScope.launch {
+            try {
+                val server = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(port))
+                }
+                tcpServerSocket = server
+
+                while (_isReceiving.value) {
+                    try {
+                        val client = server.accept().apply {
+                            tcpNoDelay = true
+                            soTimeout = 5000
+                        }
+                        tcpClientSocket = client
+                        isTcpStreamingActive.set(true)
+                        streamPcmFromInputStream(client.getInputStream(), track)
+                    } catch (e: Exception) {
+                        if (_isReceiving.value) {
+                            Log.w(TAG, "Sessão TCP encerrada: ${e.message}")
+                        }
+                    } finally {
+                        isTcpStreamingActive.set(false)
+                        try {
+                            tcpClientSocket?.close()
+                        } catch (_: Exception) {}
+                        tcpClientSocket = null
+                    }
+                }
+            } catch (e: Exception) {
+                if (_isReceiving.value) {
+                    Log.w(TAG, "Servidor TCP na porta $port indisponível: ${e.message}")
+                }
+            }
+        }
     }
 
-    private fun stopReceiverJobs() {
+    /**
+     * Lê o fluxo contínuo PCM 16-bit Estéreo de um InputStream TCP garantindo
+     * alinhamento exato de 4 bytes por amostra estéreo para evitar ruído ou troca de canais.
+     */
+    private fun streamPcmFromInputStream(inputStream: InputStream, track: AudioTrack) {
+        val readBuffer = ByteArray(AudioConstants.PAYLOAD_SIZE_BYTES + 4)
+        var leftoverBytes = 0
+        var lastAppliedVolume = _volume.value
+
+        while (_isReceiving.value) {
+            val currentVol = _volume.value
+            if (currentVol != lastAppliedVolume) {
+                track.setVolume(currentVol)
+                lastAppliedVolume = currentVol
+            }
+
+            val bytesRead = try {
+                inputStream.read(readBuffer, leftoverBytes, readBuffer.size - leftoverBytes)
+            } catch (_: SocketTimeoutException) {
+                continue
+            }
+
+            if (bytesRead == -1) {
+                break
+            }
+
+            if (bytesRead > 0) {
+                val totalBytes = leftoverBytes + bytesRead
+                val alignedBytes = totalBytes - (totalBytes % AudioConstants.FRAME_SIZE_BYTES)
+
+                if (alignedBytes > 0) {
+                    track.write(readBuffer, 0, alignedBytes, AudioTrack.WRITE_BLOCKING)
+                    _totalReceivedCount.value = _totalReceivedCount.value + 1
+                }
+
+                val remaining = totalBytes - alignedBytes
+                if (remaining > 0) {
+                    System.arraycopy(readBuffer, alignedBytes, readBuffer, 0, remaining)
+                }
+                leftoverBytes = remaining
+            }
+        }
+    }
+
+    private fun stopReceiverResourcesOnly() {
         _isReceiving.value = false
+        _isConnecting.value = false
+        isTcpStreamingActive.set(false)
+
         receiveJob?.cancel()
         playbackJob?.cancel()
+        tcpServerJob?.cancel()
+        pcClientJob?.cancel()
         receiveJob = null
         playbackJob = null
-    }
-
-    private fun stopReceiver() {
-        stopReceiverJobs()
+        tcpServerJob = null
+        pcClientJob = null
 
         try {
             datagramSocket?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao fechar socket", e)
-        }
+        } catch (_: Exception) {}
         datagramSocket = null
+
+        try {
+            tcpClientSocket?.close()
+        } catch (_: Exception) {}
+        tcpClientSocket = null
+
+        try {
+            tcpServerSocket?.close()
+        } catch (_: Exception) {}
+        tcpServerSocket = null
 
         try {
             audioTrack?.let {
@@ -313,7 +557,10 @@ class AudioReceiverService : Service() {
             Log.e(TAG, "Erro ao libertar AudioTrack", e)
         }
         audioTrack = null
+    }
 
+    private fun stopReceiver() {
+        stopReceiverResourcesOnly()
         releaseLocks()
     }
 
@@ -339,6 +586,7 @@ class AudioReceiverService : Service() {
 
     override fun onDestroy() {
         stopReceiver()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }
