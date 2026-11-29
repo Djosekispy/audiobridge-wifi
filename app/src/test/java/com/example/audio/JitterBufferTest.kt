@@ -118,4 +118,24 @@ class JitterBufferTest {
         assertEquals(0L, jitterBuffer.currentLatencyMs.get())
         assertSame(jitterBuffer.silencePayload, jitterBuffer.pollNextPayload())
     }
+
+    @Test
+    fun `resets sequence cleanly after short session restart below 50 packets`() {
+        jitterBuffer.offer(5, 1000, payloadWithMarker(1))
+        jitterBuffer.offer(6, 1020, payloadWithMarker(2))
+        jitterBuffer.offer(7, 1040, payloadWithMarker(3))
+        jitterBuffer.offer(8, 1060, payloadWithMarker(4))
+        assertEquals(1.toByte(), jitterBuffer.pollNextPayload()[0])
+        assertEquals(2.toByte(), jitterBuffer.pollNextPayload()[0])
+        assertEquals(3.toByte(), jitterBuffer.pollNextPayload()[0])
+        assertEquals(4.toByte(), jitterBuffer.pollNextPayload()[0])
+
+        // Sessão curta terminou em seq=8 (<50) e reiniciou em seq=0
+        jitterBuffer.offer(0, 4000, payloadWithMarker(60))
+        jitterBuffer.offer(1, 4020, payloadWithMarker(61))
+        jitterBuffer.offer(2, 4040, payloadWithMarker(62))
+        jitterBuffer.offer(3, 4060, payloadWithMarker(63))
+
+        assertEquals(60.toByte(), jitterBuffer.pollNextPayload()[0])
+    }
 }

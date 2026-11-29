@@ -61,6 +61,8 @@ fun SenderScreen(
     targetIp: String,
     isTransmitting: Boolean,
     isMuted: Boolean = false,
+    audioPeakLevel: Float = 0f,
+    packetsSentCount: Long = 0L,
     errorMessage: String?,
     audioSourceType: AudioSourceType,
     onIpChange: (String) -> Unit,
@@ -116,9 +118,11 @@ fun SenderScreen(
     val activeGreen = MaterialTheme.colorScheme.secondary
     val mutedAmber = MaterialTheme.colorScheme.tertiary
 
+    val isSilentCapture = isTransmitting && !isMuted && packetsSentCount > 30L && audioPeakLevel < 0.001f
+
     val statusColor by animateColorAsState(
         targetValue = when {
-            isTransmitting && isMuted -> mutedAmber
+            isTransmitting && (isMuted || isSilentCapture) -> mutedAmber
             isTransmitting -> activeGreen
             errorMessage != null -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.outline
@@ -128,6 +132,9 @@ fun SenderScreen(
 
     val statusText = when {
         isTransmitting && isMuted -> "Emissão silenciada"
+        isSilentCapture && audioSourceType == AudioSourceType.SYSTEM_AUDIO ->
+            "Sem áudio do sistema (reproduza média ou verifique DRM)"
+        isSilentCapture -> "Sem som no microfone"
         isTransmitting && audioSourceType == AudioSourceType.MICROPHONE -> "A transmitir voz"
         isTransmitting -> "A transmitir áudio"
         errorMessage != null -> "Erro de ligação"

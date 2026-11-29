@@ -37,6 +37,13 @@ class NetworkManagementTest {
         assertTrue(NetworkUtils.isValidIpList("192.168.1.10, 192.168.1.11"))
         assertFalse(NetworkUtils.isValidIpList("192.168.1.10, bad_ip"))
         assertFalse(NetworkUtils.isValidIpList("   "))
+
+        assertTrue(NetworkUtils.isPreferredWifiOrHotspotInterface("wlan0"))
+        assertTrue(NetworkUtils.isPreferredWifiOrHotspotInterface("ap0"))
+        assertTrue(NetworkUtils.isPreferredWifiOrHotspotInterface("swlan0"))
+        assertTrue(NetworkUtils.isExcludedInterface("rmnet_data0"))
+        assertTrue(NetworkUtils.isExcludedInterface("tun0"))
+        assertFalse(NetworkUtils.isExcludedInterface("wlan0"))
     }
 
     @Test

@@ -43,7 +43,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -139,6 +138,13 @@ class AudioReceiverService : Service() {
             val listenPort = intent.getIntExtra(AudioConstants.EXTRA_LISTEN_PORT, AudioConstants.DEFAULT_PORT)
             val pcIp = intent.getStringExtra(AudioConstants.EXTRA_PC_IP)?.trim().orEmpty()
             lastIsPcMode = pcIp.isNotEmpty()
+
+            if (_isMuted.value) {
+                _isMuted.value = false
+                if (_volume.value == 0f) {
+                    _volume.value = preMuteVolume.coerceIn(0.15f, 1f)
+                }
+            }
 
             startForegroundServiceNotification(lastIsPcMode)
             acquireLocks()
@@ -298,45 +304,44 @@ class AudioReceiverService : Service() {
                 AudioConstants.CHANNEL_CONFIG_OUT,
                 AudioConstants.AUDIO_FORMAT
             )
-            val bufferSize = maxOf(minBufferSize, AudioConstants.PAYLOAD_SIZE_BYTES * 4)
+            val bufferSize = maxOf(if (minBufferSize > 0) minBufferSize else AudioConstants.PAYLOAD_SIZE_BYTES * 4, AudioConstants.PAYLOAD_SIZE_BYTES * 4)
 
-            val track = try {
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val audioFormat = AudioFormat.Builder()
+                .setEncoding(AudioConstants.AUDIO_FORMAT)
+                .setSampleRate(AudioConstants.SAMPLE_RATE)
+                .setChannelMask(AudioConstants.CHANNEL_CONFIG_OUT)
+                .build()
+
+            var track: AudioTrack? = try {
                 AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioConstants.AUDIO_FORMAT)
-                            .setSampleRate(AudioConstants.SAMPLE_RATE)
-                            .setChannelMask(AudioConstants.CHANNEL_CONFIG_OUT)
-                            .build()
-                    )
+                    .setAudioAttributes(audioAttributes)
+                    .setAudioFormat(audioFormat)
                     .setBufferSizeInBytes(bufferSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build()
+                    .takeIf { it.state == AudioTrack.STATE_INITIALIZED }
             } catch (_: Exception) {
-                AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioConstants.AUDIO_FORMAT)
-                            .setSampleRate(AudioConstants.SAMPLE_RATE)
-                            .setChannelMask(AudioConstants.CHANNEL_CONFIG_OUT)
-                            .build()
-                    )
+                null
+            }
+
+            if (track == null) {
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(audioAttributes)
+                    .setAudioFormat(audioFormat)
                     .setBufferSizeInBytes(bufferSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
+            }
+
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                _errorMessage.value = "Hardware de áudio indisponível para reprodução."
+                return null
             }
 
             track.play()
@@ -462,11 +467,12 @@ class AudioReceiverService : Service() {
         }
 
         try {
-            val socket = DatagramSocket(port).apply {
+            val socket = DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
                 receiveBufferSize = 1024 * 1024
                 soTimeout = 2000
+                bind(InetSocketAddress(port))
             }
             datagramSocket = socket
         } catch (e: Exception) {
@@ -486,21 +492,24 @@ class AudioReceiverService : Service() {
 
             while (_isReceiving.value) {
                 try {
+                    packet.length = buffer.size
                     datagramSocket?.receive(packet)
                     val len = packet.length
                     if (len >= AudioConstants.HEADER_SIZE_BYTES) {
                         val header = AudioPcmUtils.decodePacketHeader(buffer)
                         if (header != null) {
                             val (seq, timestampMs) = header
-                            val payloadSize = len - AudioConstants.HEADER_SIZE_BYTES
-                            val payload = ByteArray(payloadSize)
-                            System.arraycopy(buffer, AudioConstants.HEADER_SIZE_BYTES, payload, 0, payloadSize)
+                            val payloadSize = AudioPcmUtils.alignPcmBufferLength(len - AudioConstants.HEADER_SIZE_BYTES)
+                            if (payloadSize > 0) {
+                                val payload = ByteArray(payloadSize)
+                                System.arraycopy(buffer, AudioConstants.HEADER_SIZE_BYTES, payload, 0, payloadSize)
 
-                            jitterBuffer.offer(seq, timestampMs, payload)
+                                jitterBuffer.offer(seq, timestampMs, payload)
 
-                            _latencyMs.value = jitterBuffer.currentLatencyMs.get()
-                            _totalReceivedCount.value = jitterBuffer.totalReceivedCount.get()
-                            _packetLossCount.value = jitterBuffer.totalLostCount.get()
+                                _latencyMs.value = jitterBuffer.currentLatencyMs.get()
+                                _totalReceivedCount.value = jitterBuffer.totalReceivedCount.get()
+                                _packetLossCount.value = jitterBuffer.totalLostCount.get()
+                            }
                         }
                     }
                 } catch (_: SocketTimeoutException) {

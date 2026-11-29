@@ -87,8 +87,11 @@ fun ReceiverScreen(
     val isActuallyReceiving = isReceiving && packetsCount > 0
     var showQrDialog by remember { mutableStateOf(false) }
 
+    val isMuted = volume <= 0.001f
+
     val statusColor by animateColorAsState(
         targetValue = when {
+            isActuallyReceiving && isMuted -> MaterialTheme.colorScheme.tertiary
             isActuallyReceiving -> MaterialTheme.colorScheme.secondary
             isReceiving || isConnecting -> MaterialTheme.colorScheme.tertiary
             errorMessage != null -> MaterialTheme.colorScheme.error
@@ -98,6 +101,7 @@ fun ReceiverScreen(
     )
 
     val statusText = when {
+        isActuallyReceiving && isMuted -> "Som silenciado (volume a 0%)"
         isActuallyReceiving && isComputerMode -> "A receber do PC"
         isActuallyReceiving -> "A receber áudio"
         isConnecting -> "A ligar ao computador..."

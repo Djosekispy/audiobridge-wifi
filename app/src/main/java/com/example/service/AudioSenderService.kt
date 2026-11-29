@@ -18,10 +18,12 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -61,6 +63,9 @@ class AudioSenderService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var audioRecord: AudioRecord? = null
     private var datagramSocket: DatagramSocket? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     companion object {
         private const val TAG = "AudioSenderService"
@@ -367,29 +372,21 @@ class AudioSenderService : Service() {
                     projectionCallback = callback
                     projection.registerCallback(callback, Handler(Looper.getMainLooper()))
 
-                    val minBufferSize = AudioRecord.getMinBufferSize(
-                        AudioConstants.SAMPLE_RATE,
-                        AudioConstants.CHANNEL_CONFIG_IN,
-                        AudioConstants.AUDIO_FORMAT
-                    )
-                    val bufferSize = maxOf(minBufferSize * 2, AudioConstants.PAYLOAD_SIZE_BYTES * 6)
-
-                    val configBuilder = AudioPlaybackCaptureConfiguration.Builder(projection)
+                    val config = AudioPlaybackCaptureConfiguration.Builder(projection)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                         .addMatchingUsage(AudioAttributes.USAGE_GAME)
                         .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-
-                    record = AudioRecord.Builder()
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setEncoding(AudioConstants.AUDIO_FORMAT)
-                                .setSampleRate(AudioConstants.SAMPLE_RATE)
-                                .setChannelMask(AudioConstants.CHANNEL_CONFIG_IN)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(bufferSize)
-                        .setAudioPlaybackCaptureConfig(configBuilder.build())
                         .build()
+
+                    val playbackPair = createSystemPlaybackAudioRecord(config)
+                    record = playbackPair.first
+                    isMonoCapture = playbackPair.second
+                }
+
+                if (record == null) {
+                    _errorMessage.value = "Erro ao inicializar captura de áudio."
+                    stopSelf()
+                    return@launch
                 }
 
                 audioRecord = record
@@ -407,16 +404,14 @@ class AudioSenderService : Service() {
                     return@launch
                 }
 
-                val socket = DatagramSocket().apply {
-                    sendBufferSize = 1024 * 1024
-                    broadcast = true
-                }
+                acquireLocks()
+                val socket = NetworkUtils.createBoundSenderDatagramSocket(this@AudioSenderService, targetIps)
                 datagramSocket = socket
                 val targetAddresses = targetIps.map { InetAddress.getByName(it) }
 
                 record.startRecording()
                 if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    _errorMessage.value = "O microfone está ocupado ou indisponível."
+                    _errorMessage.value = "A captura de áudio está ocupada ou indisponível."
                     stopSelf()
                     return@launch
                 }
@@ -469,7 +464,7 @@ class AudioSenderService : Service() {
                     } else {
                         val readResult = record.read(payloadBuffer, 0, payloadBuffer.size, AudioRecord.READ_BLOCKING)
                         if (readResult > 0) {
-                            bytesRead = readResult
+                            bytesRead = AudioPcmUtils.alignPcmBufferLength(readResult)
                         } else if (readResult < 0) {
                             Log.e(TAG, "Erro na leitura do AudioRecord (Estéreo): $readResult")
                             _errorMessage.value = "Falha na captura de áudio (código $readResult)."
@@ -489,17 +484,30 @@ class AudioSenderService : Service() {
                         System.arraycopy(payloadBuffer, 0, packetBuffer, AudioConstants.HEADER_SIZE_BYTES, bytesRead)
 
                         val packetLength = AudioConstants.HEADER_SIZE_BYTES + bytesRead
+                        var sentAny = false
+                        var lastSendError: Exception? = null
                         for (address in targetAddresses) {
-                            val datagramPacket = DatagramPacket(
-                                packetBuffer,
-                                packetLength,
-                                address,
-                                targetPort
-                            )
-                            socket.send(datagramPacket)
+                            try {
+                                val datagramPacket = DatagramPacket(
+                                    packetBuffer,
+                                    packetLength,
+                                    address,
+                                    targetPort
+                                )
+                                socket.send(datagramPacket)
+                                sentAny = true
+                            } catch (sendEx: Exception) {
+                                lastSendError = sendEx
+                                Log.w(TAG, "Falha ao enviar pacote UDP para ${address.hostAddress}: ${sendEx.message}")
+                            }
                         }
-                        totalSent++
-                        _packetsSentCount.value = totalSent
+
+                        if (sentAny) {
+                            totalSent++
+                            _packetsSentCount.value = totalSent
+                        } else if (lastSendError != null) {
+                            throw lastSendError
+                        }
                     }
                 }
 
@@ -554,7 +562,101 @@ class AudioSenderService : Service() {
         _isTransmitting.value = false
         _isMuted.value = false
         _audioPeakLevel.value = 0f
+        releaseLocks()
         AudioBridgeTileService.requestTileRefresh(this)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createSystemPlaybackAudioRecord(
+        config: AudioPlaybackCaptureConfiguration
+    ): Pair<AudioRecord?, Boolean> {
+        val configs = listOf(
+            Pair(AudioConstants.CHANNEL_CONFIG_IN, false),
+            Pair(AudioFormat.CHANNEL_IN_MONO, true)
+        )
+        for ((channelMask, isMono) in configs) {
+            try {
+                val minBuffer = AudioRecord.getMinBufferSize(
+                    AudioConstants.SAMPLE_RATE,
+                    channelMask,
+                    AudioConstants.AUDIO_FORMAT
+                )
+                val frameBytes = if (isMono) AudioConstants.PAYLOAD_SIZE_BYTES / 2 else AudioConstants.PAYLOAD_SIZE_BYTES
+                val bufferSize = maxOf(if (minBuffer > 0) minBuffer * 2 else frameBytes * 4, frameBytes * 6)
+
+                val record = AudioRecord.Builder()
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioConstants.AUDIO_FORMAT)
+                            .setSampleRate(AudioConstants.SAMPLE_RATE)
+                            .setChannelMask(channelMask)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build()
+
+                if (record.state == AudioRecord.STATE_INITIALIZED) {
+                    Log.d(TAG, "AudioPlaybackCapture inicializado (isMono=$isMono, buffer=$bufferSize bytes)")
+                    return Pair(record, isMono)
+                }
+                record.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Falha ao inicializar AudioPlaybackCapture (isMono=$isMono): ${e.message}")
+            }
+        }
+        return Pair(null, false)
+    }
+
+    private fun acquireLocks() {
+        if (wakeLock == null) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "AudioBridge::SenderWakeLock"
+            ).apply {
+                acquire()
+            }
+        }
+        if (wifiLock == null) {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AudioBridge::SenderWifiLock")
+            } else {
+                wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AudioBridge::SenderWifiLock")
+            }.apply {
+                acquire()
+            }
+        }
+        if (multicastLock == null) {
+            try {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                multicastLock = wifiManager.createMulticastLock("AudioBridge::SenderMulticastLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "MulticastLock indisponível no Emissor: ${e.message}")
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        wakeLock = null
+
+        try {
+            wifiLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        wifiLock = null
+
+        try {
+            multicastLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        multicastLock = null
     }
 
     override fun onDestroy() {

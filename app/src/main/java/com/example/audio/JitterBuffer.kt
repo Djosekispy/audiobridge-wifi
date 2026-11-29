@@ -22,6 +22,9 @@ class JitterBuffer {
     private val packets = ConcurrentSkipListMap<Int, AudioPacket>()
 
     private var expectedSeqNumber = -1
+    private var lastOfferTimestampMs = -1
+    private var lastRejectedSeq = -1
+    private var consecutiveRestartSeqCount = 0
     private var isBuffering = true
 
     val totalReceivedCount = AtomicInteger(0)
@@ -34,6 +37,9 @@ class JitterBuffer {
     fun reset() {
         packets.clear()
         expectedSeqNumber = -1
+        lastOfferTimestampMs = -1
+        lastRejectedSeq = -1
+        consecutiveRestartSeqCount = 0
         isBuffering = true
         totalReceivedCount.set(0)
         totalLostCount.set(0)
@@ -48,21 +54,53 @@ class JitterBuffer {
         val lat = (nowMs - timestampMs).coerceAtLeast(0)
         currentLatencyMs.set(lat.toLong())
 
-        // Se for o primeiro pacote ou houver um reinício de transmissão (salto grande para trás na sequência)
-        if (expectedSeqNumber == -1 || seq < expectedSeqNumber - 50) {
+        val isLargeBackwardJump = expectedSeqNumber != -1 && seq < expectedSeqNumber - 50
+        val isNewStreamTimestampJump = expectedSeqNumber != -1 &&
+            seq < expectedSeqNumber &&
+            seq <= 10 &&
+            lastOfferTimestampMs != -1 &&
+            (timestampMs - lastOfferTimestampMs) > 1500
+
+        // Detecta reinício rápido (ex: sessão anterior terminou com poucos pacotes < 50 e recomeçou do 0)
+        val isSequentialLowRestart = if (expectedSeqNumber != -1 && seq < expectedSeqNumber && packets.isEmpty()) {
+            if (lastRejectedSeq != -1 && seq == lastRejectedSeq + 1) {
+                consecutiveRestartSeqCount++
+            } else {
+                consecutiveRestartSeqCount = 1
+            }
+            lastRejectedSeq = seq
+            consecutiveRestartSeqCount >= 3
+        } else {
+            consecutiveRestartSeqCount = 0
+            lastRejectedSeq = -1
+            false
+        }
+
+        // Se for o primeiro pacote ou houver um reinício de transmissão
+        if (expectedSeqNumber == -1 || isLargeBackwardJump || isNewStreamTimestampJump || isSequentialLowRestart) {
             packets.clear()
             expectedSeqNumber = seq
+            consecutiveRestartSeqCount = 0
+            lastRejectedSeq = -1
             isBuffering = true
         }
+
+        lastOfferTimestampMs = timestampMs
 
         // Descarta pacotes ligeiramente atrasados em relação ao que já foi reproduzido
         if (seq < expectedSeqNumber) {
             return
         }
 
+        consecutiveRestartSeqCount = 0
+        lastRejectedSeq = -1
+
         if (!packets.containsKey(seq)) {
             if (packets.size >= AudioConstants.MAX_BUFFER_PACKETS) {
-                packets.pollFirstEntry()
+                val removed = packets.pollFirstEntry()
+                if (removed != null && removed.key >= expectedSeqNumber) {
+                    expectedSeqNumber = removed.key + 1
+                }
             }
             packets[seq] = AudioPacket(seq, timestampMs, payload)
         }

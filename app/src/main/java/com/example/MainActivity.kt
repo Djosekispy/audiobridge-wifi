@@ -261,6 +261,8 @@ fun AudioBridgeApp(
 
     val isTransmitting by viewModel.isTransmitting.collectAsStateWithLifecycle()
     val isSenderMuted by viewModel.isSenderMuted.collectAsStateWithLifecycle()
+    val senderPeakLevel by viewModel.senderPeakLevel.collectAsStateWithLifecycle()
+    val senderPacketsCount by viewModel.senderPacketsCount.collectAsStateWithLifecycle()
     val senderError by viewModel.senderError.collectAsStateWithLifecycle()
 
     val isReceiving by viewModel.isReceiving.collectAsStateWithLifecycle()
@@ -355,6 +357,8 @@ fun AudioBridgeApp(
                         targetIp = targetIp,
                         isTransmitting = isTransmitting,
                         isMuted = isSenderMuted,
+                        audioPeakLevel = senderPeakLevel,
+                        packetsSentCount = senderPacketsCount,
                         errorMessage = senderError,
                         audioSourceType = audioSourceType,
                         onIpChange = viewModel::setTargetIp,

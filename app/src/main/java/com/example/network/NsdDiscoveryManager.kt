@@ -4,8 +4,10 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import com.example.audio.AudioConstants
+import com.example.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,7 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 
 enum class ChannelSource {
@@ -224,14 +228,19 @@ class NsdDiscoveryManager(context: Context) {
             }
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                @Suppress("DEPRECATION")
-                val host: InetAddress? = serviceInfo.host
+                val ipv4Host: InetAddress? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    serviceInfo.hostAddresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                        ?: @Suppress("DEPRECATION") serviceInfo.host
+                } else {
+                    @Suppress("DEPRECATION")
+                    serviceInfo.host
+                }
                 val port = serviceInfo.port
                 val name = serviceInfo.serviceName
 
-                if (host != null) {
-                    val ip = host.hostAddress ?: ""
-                    if (ip.isNotBlank() && !ip.startsWith("127.")) {
+                if (ipv4Host != null) {
+                    val ip = ipv4Host.hostAddress ?: ""
+                    if (NetworkUtils.isValidIpAddress(ip) && !ip.startsWith("127.")) {
                         addOrUpdateChannel(
                             DiscoveredChannel(
                                 name = name,
@@ -246,6 +255,7 @@ class NsdDiscoveryManager(context: Context) {
         }
 
         try {
+            @Suppress("DEPRECATION")
             nsdManager.resolveService(service, resolveListener)
         } catch (e: Exception) {
             Log.w(TAG, "Erro ao resolver NSD: ${e.message}")
@@ -260,10 +270,11 @@ class NsdDiscoveryManager(context: Context) {
         beaconJob?.cancel()
         beaconJob = discoveryScope.launch {
             try {
-                val socket = DatagramSocket(AudioConstants.DISCOVERY_BEACON_PORT).apply {
+                val socket = DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
                     soTimeout = 2000
+                    bind(InetSocketAddress(AudioConstants.DISCOVERY_BEACON_PORT))
                 }
                 beaconSocket = socket
 
@@ -272,6 +283,7 @@ class NsdDiscoveryManager(context: Context) {
 
                 while (_isDiscovering.value) {
                     try {
+                        packet.length = buffer.size
                         socket.receive(packet)
                         val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
                         val senderIp = packet.address?.hostAddress ?: ""

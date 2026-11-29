@@ -122,6 +122,8 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     // Flows expostos a partir dos Serviços
     val isTransmitting: StateFlow<Boolean> = AudioSenderService.isTransmitting
     val isSenderMuted: StateFlow<Boolean> = AudioSenderService.isMuted
+    val senderPeakLevel: StateFlow<Float> = AudioSenderService.audioPeakLevel
+    val senderPacketsCount: StateFlow<Long> = AudioSenderService.packetsSentCount
     val senderError: StateFlow<String?> = AudioSenderService.errorMessage
 
     val isReceiving: StateFlow<Boolean> = AudioReceiverService.isReceiving
