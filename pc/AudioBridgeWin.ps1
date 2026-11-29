@@ -130,11 +130,18 @@ namespace AudioBridgeWin
 
         public void Broadcast(byte[] data)
         {
+            List<Queue<byte[]>> snapshot;
             lock (_lock)
             {
-                for (int i = 0; i < _queues.Count; i++)
+                if (_queues.Count == 0) return;
+                snapshot = new List<Queue<byte[]>>(_queues);
+            }
+
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                Queue<byte[]> q = snapshot[i];
+                lock (q)
                 {
-                    var q = _queues[i];
                     while (q.Count >= 25)
                     {
                         q.Dequeue();
@@ -276,6 +283,7 @@ namespace AudioBridgeWin
             {
                 client.NoDelay = true;
                 NetworkStream stream = client.GetStream();
+                stream.WriteTimeout = 3000;
 
                 while (_running && client.Connected)
                 {
@@ -329,6 +337,7 @@ namespace AudioBridgeWin
 
                     Console.WriteLine("[OK] Ligado ao telemovel " + targetIp + ":" + port + "! A transmitir audio...");
                     NetworkStream stream = client.GetStream();
+                    stream.WriteTimeout = 3000;
 
                     while (_running && client.Connected)
                     {
@@ -620,6 +629,24 @@ namespace AudioBridgeWin
                     int idx = i * srcChannels;
                     float l = samples[idx] / 32768.0f;
                     float r = (srcChannels >= 2) ? (samples[idx + 1] / 32768.0f) : l;
+                    leftOut[i] = l;
+                    rightOut[i] = r;
+                }
+            }
+            else if (!isFloat && bitsPerSample == 24)
+            {
+                for (int i = 0; i < frameCount; i++)
+                {
+                    int byteBase = i * srcChannels * 3;
+                    int sL = (sbyte)raw[byteBase + 2] << 16 | (raw[byteBase + 1] << 8) | raw[byteBase];
+                    float l = sL / 8388608.0f;
+                    float r = l;
+                    if (srcChannels >= 2)
+                    {
+                        int byteR = byteBase + 3;
+                        int sR = (sbyte)raw[byteR + 2] << 16 | (raw[byteR + 1] << 8) | raw[byteR];
+                        r = sR / 8388608.0f;
+                    }
                     leftOut[i] = l;
                     rightOut[i] = r;
                 }

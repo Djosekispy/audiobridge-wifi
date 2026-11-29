@@ -61,6 +61,8 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     private val _targetPort = MutableStateFlow(prefs.getInt("pref_target_port", AudioConstants.DEFAULT_PORT).toString())
     val targetPort: StateFlow<String> = _targetPort.asStateFlow()
 
+    private var pcPort: Int = AudioConstants.DEFAULT_PORT
+
     private val _localIp = MutableStateFlow("0.0.0.0")
     val localIp: StateFlow<String> = _localIp.asStateFlow()
 
@@ -142,12 +144,13 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectDiscoveredChannel(channel: DiscoveredChannel) {
-        setTargetPort(channel.port.toString())
         if (channel.source == ChannelSource.PC) {
             setPcIp(channel.ip)
+            pcPort = channel.port
             setReceiverSourceType(ReceiverSourceType.COMPUTER)
             selectMode(AppMode.RECEIVER)
         } else {
+            setTargetPort(channel.port.toString())
             setTargetIp(channel.ip)
             selectMode(AppMode.SENDER)
         }
@@ -164,6 +167,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setPcIp(ip: String) {
         _pcIp.value = ip
+        pcPort = AudioConstants.DEFAULT_PORT
         prefs.edit().putString("pref_pc_ip", ip).apply()
     }
 
@@ -212,8 +216,8 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
     fun startReceiver() {
         val context = getApplication<Application>()
-        val port = _targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
         val isPcSource = _receiverSourceType.value == ReceiverSourceType.COMPUTER
+        val port = if (isPcSource) pcPort else (_targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT)
 
         val intent = Intent(context, AudioReceiverService::class.java).apply {
             action = AudioConstants.ACTION_START_RECEIVER
