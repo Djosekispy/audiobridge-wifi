@@ -53,7 +53,7 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 
 1. Clone o repositório:
    ```bash
-   git clone https://github.com/Djosekispy/AudioBridge-Transmiss-o-de-udio-entre-telem-veis-Android-via-Wi-Fi.git
+   git clone https://github.com/Djosekispy/audiobridge-wifi.git
    ```
 2. Abra o projecto no **Android Studio (Ladybug ou mais recente)**.
 3. Ligue o(s) dispositivo(s) Android via USB ou Wi-Fi ADB.
