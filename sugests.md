@@ -21,26 +21,26 @@ Este documento reúne ideias e melhorias planeadas para o **AudioBridge**. Se qu
 
 ## 2. Computador (PC) e Multiplataforma
 
-- [ ] **Múltiplos receptores em simultâneo (Broadcast / Multicast)**
+- [x] **Múltiplos receptores em simultâneo (Broadcast / Multicast)**
   - Permitir que o PC ou um telemóvel emissor envie o mesmo áudio para **2 ou mais telemóveis ao mesmo tempo**.
-- [ ] **Ícone discreto na barra de tarefas no Windows (Tray Icon)**
+- [x] **Ícone discreto na barra de tarefas no Windows (Tray Icon)**
   - Criar uma interface minimalista na área de notificação do Windows (usando PowerShell/WinForms nativo, mantendo zero instalações) com controlo de *Ligar/Desligar* e exibição rápida do IP.
-- [ ] **Telemóvel como Microfone para o PC**
+- [x] **Telemóvel como Microfone para o PC**
   - Permitir usar o modo *Emissor (Microfone)* do Android como microfone sem fios reconhecido pelo computador.
-- [ ] **Script nativo sem dependências para Linux**
+- [x] **Script nativo sem dependências para Linux**
   - Adicionar um atalho `.sh` na pasta `pc/` utilizando `parec` / `pactl` (PulseAudio/PipeWire) nativos do Linux, sem necessidade de instalar bibliotecas Python.
 
 ---
 
 ## 3. Experiência de Utilização (UX) no Android
 
-- [ ] **Controlos rápidos na notificação e ecrã de bloqueio**
+- [x] **Controlos rápidos na notificação e ecrã de bloqueio**
   - Adicionar acções de **Silenciar / Retomar** e **Parar** directamente na notificação persistente do serviço em segundo plano.
-- [ ] **Quick Settings Tile (Atalho no painel rápido do Android)**
+- [x] **Quick Settings Tile (Atalho no painel rápido do Android)**
   - Permitir activar ou parar o AudioBridge directamente a partir dos atalhos rápidos da barra de estado do Android.
-- [ ] **Histórico de ligações recentes**
+- [x] **Histórico de ligações recentes**
   - Guardar os últimos IPs/computadores utilizados para permitir ligação rápida com 1 toque.
-- [ ] **Ligação por QR Code**
+- [x] **Ligação por QR Code**
   - Gerar um QR Code discreto no modo *Receptor* para que o telemóvel emissor leia o IP instantaneamente através da câmara.
 
 ---
@@ -49,11 +49,11 @@ Este documento reúne ideias e melhorias planeadas para o **AudioBridge**. Se qu
 
 - [ ] **PIN opcional ou confirmação de ligação**
   - Em redes Wi-Fi públicas ou partilhadas, pedir confirmação ou PIN antes de aceitar uma transmissão recebida de outro dispositivo.
-- [ ] **Workflow de CI no GitHub Actions**
+- [x] **Workflow de CI no GitHub Actions**
   - Configurar compilação automática do projecto (`assembleDebug`) e execução dos testes unitários a cada *Pull Request*.
-- [ ] **Testes unitários adicionais**
+- [x] **Testes unitários adicionais**
   - Expandir a cobertura de testes para o `JitterBuffer`, conversão/alinhamento de áudio PCM e gestão de ligações de rede.
-- [ ] **Publicação de APK nas Releases do GitHub**
+- [x] **Publicação de APK nas Releases do GitHub**
   - Automatizar a geração do APK de lançamento na secção *Releases* para utilizadores que queiram testar directamente sem compilar no Android Studio.
 
 ---

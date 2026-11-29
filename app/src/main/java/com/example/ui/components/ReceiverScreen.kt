@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -41,6 +42,9 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,11 +85,12 @@ fun ReceiverScreen(
     val isValidPcIp = NetworkUtils.isValidIpAddress(pcIp)
     val isActionEnabled = isReceiving || !isComputerMode || isValidPcIp
     val isActuallyReceiving = isReceiving && packetsCount > 0
+    var showQrDialog by remember { mutableStateOf(false) }
 
     val statusColor by animateColorAsState(
         targetValue = when {
-            isActuallyReceiving -> Color(0xFF10B981)
-            isReceiving || isConnecting -> Color(0xFFF59E0B)
+            isActuallyReceiving -> MaterialTheme.colorScheme.secondary
+            isReceiving || isConnecting -> MaterialTheme.colorScheme.tertiary
             errorMessage != null -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.outline
         },
@@ -118,6 +123,14 @@ fun ReceiverScreen(
         )
     )
 
+    if (showQrDialog) {
+        QrCodeDialog(
+            localIp = localIp,
+            channelName = channelName,
+            onDismiss = { showQrDialog = false }
+        )
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
 
@@ -128,7 +141,6 @@ fun ReceiverScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Tabs secundárias no topo (estilo linha/tab simples)
             TopUnderlineTabs(
                 options = sourceOptions,
                 selectedValue = receiverSourceType,
@@ -165,7 +177,11 @@ fun ReceiverScreen(
                                     onIpChange = onPcIpChange
                                 )
                             } else {
-                                LocalIpCard(localIp = localIp, context = context)
+                                LocalIpCard(
+                                    localIp = localIp,
+                                    context = context,
+                                    onShowQrClick = { showQrDialog = true }
+                                )
                             }
 
                             VolumeControlRow(volume = volume, onVolumeChange = onVolumeChange)
@@ -217,7 +233,11 @@ fun ReceiverScreen(
                                 onIpChange = onPcIpChange
                             )
                         } else {
-                            LocalIpCard(localIp = localIp, context = context)
+                            LocalIpCard(
+                                localIp = localIp,
+                                context = context,
+                                onShowQrClick = { showQrDialog = true }
+                            )
                         }
 
                         StudioActionButton(
@@ -255,12 +275,13 @@ fun ReceiverScreen(
 @Composable
 private fun LocalIpCard(
     localIp: String,
-    context: Context
+    context: Context,
+    onShowQrClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -275,7 +296,7 @@ private fun LocalIpCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -295,12 +316,31 @@ private fun LocalIpCard(
                 )
             }
 
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = "Copiar IP",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onShowQrClick,
+                    enabled = NetworkUtils.isValidIpAddress(localIp) && localIp != "0.0.0.0",
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("show_qr_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = "Mostrar QR Code",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copiar IP",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .size(18.dp)
+                )
+            }
         }
     }
 }
@@ -313,7 +353,7 @@ private fun VolumeControlRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -365,7 +405,7 @@ private fun VisibilityCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -401,15 +441,17 @@ private fun VisibilityCard(
                     placeholder = {
                         Text(
                             text = "Nome do canal",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     ),

@@ -1,5 +1,3 @@
 @echo off
 title AudioBridge PC (Windows Nativo)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0AudioBridgeWin.ps1" %*
-echo.
-pause
+start "" /B powershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "%~dp0AudioBridgeWin.ps1" %*

@@ -9,22 +9,42 @@ import com.example.audio.AudioConstants
 import com.example.network.ChannelSource
 import com.example.network.DiscoveredChannel
 import com.example.network.NsdDiscoveryManager
+import com.example.service.AudioBridgeTileService
 import com.example.service.AudioReceiverService
 import com.example.service.AudioSenderService
 import com.example.service.AudioSourceType
 import com.example.utils.NetworkUtils
+import com.example.utils.ParsedQrTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class AppMode {
-    SENDER, RECEIVER, CHANNELS
+    SENDER, RECEIVER, CHANNELS, RECENTS
 }
 
 enum class ReceiverSourceType {
     PHONE_NETWORK, COMPUTER
 }
+
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK
+}
+
+enum class RecentConnectionType {
+    PHONE_TARGET, PC_AUDIO, PC_MIC
+}
+
+data class RecentConnection(
+    val ip: String,
+    val label: String,
+    val type: RecentConnectionType,
+    val port: Int = AudioConstants.DEFAULT_PORT,
+    val timestamp: Long = System.currentTimeMillis()
+)
 
 class AudioBridgeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -66,8 +86,21 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     private val _localIp = MutableStateFlow("0.0.0.0")
     val localIp: StateFlow<String> = _localIp.asStateFlow()
 
-    private val _receiverVolume = MutableStateFlow(1.0f)
-    val receiverVolume: StateFlow<Float> = _receiverVolume.asStateFlow()
+    val receiverVolume: StateFlow<Float> = AudioReceiverService.volume
+
+    // Histórico de ligações recentes
+    private val _recentConnections = MutableStateFlow(loadRecentConnections())
+    val recentConnections: StateFlow<List<RecentConnection>> = _recentConnections.asStateFlow()
+
+    // Preferência de tema (Claro / Escuro / Sistema)
+    private val _themeMode = MutableStateFlow(
+        try {
+            ThemeMode.valueOf(prefs.getString("pref_theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+        } catch (_: Exception) {
+            ThemeMode.SYSTEM
+        }
+    )
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     // Configurações do Modo Público e Anúncio de IP
     private val _isPublicMode = MutableStateFlow(prefs.getBoolean("pref_public_mode", true))
@@ -88,6 +121,7 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
 
     // Flows expostos a partir dos Serviços
     val isTransmitting: StateFlow<Boolean> = AudioSenderService.isTransmitting
+    val isSenderMuted: StateFlow<Boolean> = AudioSenderService.isMuted
     val senderError: StateFlow<String?> = AudioSenderService.errorMessage
 
     val isReceiving: StateFlow<Boolean> = AudioReceiverService.isReceiving
@@ -98,21 +132,39 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     init {
         refreshLocalIp()
         nsdDiscoveryManager.startDiscovery()
+        viewModelScope.launch {
+            var wasReceiving = AudioReceiverService.isReceiving.value
+            AudioReceiverService.isReceiving.collect { receiving ->
+                if (wasReceiving && !receiving) {
+                    nsdDiscoveryManager.stopAnnouncement()
+                }
+                wasReceiving = receiving
+            }
+        }
     }
 
     fun setAudioSourceType(type: AudioSourceType) {
         AudioSenderService.setAudioSourceType(type)
+        AudioBridgeTileService.requestTileRefresh(getApplication())
+    }
+
+    fun toggleTheme(currentlyDark: Boolean) {
+        val next = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        _themeMode.value = next
+        prefs.edit().putString("pref_theme_mode", next.name).apply()
     }
 
     fun setReceiverSourceType(type: ReceiverSourceType) {
         _receiverSourceType.value = type
         prefs.edit().putString("pref_receiver_source", type.name).apply()
+        AudioBridgeTileService.requestTileRefresh(getApplication())
     }
 
     fun selectMode(mode: AppMode) {
         _selectedMode.value = mode
         prefs.edit().putString("pref_active_mode", mode.name).apply()
         refreshLocalIp()
+        AudioBridgeTileService.requestTileRefresh(getApplication())
 
         if (mode == AppMode.CHANNELS || mode == AppMode.SENDER) {
             startChannelDiscovery()
@@ -144,16 +196,89 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectDiscoveredChannel(channel: DiscoveredChannel) {
-        if (channel.source == ChannelSource.PC) {
-            setPcIp(channel.ip)
-            pcPort = channel.port
-            setReceiverSourceType(ReceiverSourceType.COMPUTER)
-            selectMode(AppMode.RECEIVER)
-        } else {
-            setTargetPort(channel.port.toString())
-            setTargetIp(channel.ip)
-            selectMode(AppMode.SENDER)
+        when (channel.source) {
+            ChannelSource.PC -> {
+                setPcIp(channel.ip)
+                pcPort = channel.port
+                setReceiverSourceType(ReceiverSourceType.COMPUTER)
+                recordRecentConnection(channel.ip, channel.name, RecentConnectionType.PC_AUDIO, channel.port)
+                selectMode(AppMode.RECEIVER)
+            }
+            ChannelSource.PC_MIC -> {
+                setTargetPort(channel.port.toString())
+                setTargetIp(channel.ip)
+                setAudioSourceType(AudioSourceType.MICROPHONE)
+                recordRecentConnection(channel.ip, channel.name, RecentConnectionType.PC_MIC, channel.port)
+                selectMode(AppMode.SENDER)
+            }
+            ChannelSource.PHONE -> {
+                setTargetPort(channel.port.toString())
+                setTargetIp(channel.ip)
+                recordRecentConnection(channel.ip, channel.name, RecentConnectionType.PHONE_TARGET, channel.port)
+                selectMode(AppMode.SENDER)
+            }
         }
+    }
+
+    fun applyRecentConnection(item: RecentConnection) {
+        when (item.type) {
+            RecentConnectionType.PC_AUDIO -> {
+                setPcIp(item.ip)
+                pcPort = item.port
+                setReceiverSourceType(ReceiverSourceType.COMPUTER)
+                selectMode(AppMode.RECEIVER)
+            }
+            RecentConnectionType.PC_MIC -> {
+                setTargetPort(item.port.toString())
+                setTargetIp(item.ip)
+                setAudioSourceType(AudioSourceType.MICROPHONE)
+                selectMode(AppMode.SENDER)
+            }
+            RecentConnectionType.PHONE_TARGET -> {
+                setTargetPort(item.port.toString())
+                setTargetIp(item.ip)
+                selectMode(AppMode.SENDER)
+            }
+        }
+        recordRecentConnection(item.ip, item.label, item.type, item.port)
+    }
+
+    fun applyScannedQrTarget(target: ParsedQrTarget) {
+        setTargetPort(target.port.toString())
+        setTargetIp(target.ip)
+        recordRecentConnection(
+            ip = target.ip,
+            label = target.channelName ?: "Receptor QR",
+            type = RecentConnectionType.PHONE_TARGET,
+            port = target.port
+        )
+    }
+
+    fun removeRecentConnection(item: RecentConnection) {
+        val updated = _recentConnections.value.filterNot { it.ip == item.ip && it.type == item.type }
+        _recentConnections.value = updated
+        saveRecentConnections(updated)
+    }
+
+    fun clearRecentConnections(types: Set<RecentConnectionType>) {
+        val updated = _recentConnections.value.filterNot { it.type in types }
+        _recentConnections.value = updated
+        saveRecentConnections(updated)
+    }
+
+    fun addTargetIp(ip: String) {
+        val cleanIp = ip.trim()
+        if (!NetworkUtils.isValidIpAddress(cleanIp)) return
+        val currentList = NetworkUtils.parseIpList(_targetIp.value).toMutableList()
+        if (!currentList.contains(cleanIp)) {
+            currentList.add(cleanIp)
+        }
+        setTargetIp(currentList.joinToString(", "))
+    }
+
+    fun setBroadcastTarget() {
+        val broadcastIp = NetworkUtils.getBroadcastIpAddress(getApplication())
+        setTargetIp(broadcastIp)
     }
 
     fun startChannelDiscovery() {
@@ -178,8 +303,15 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setReceiverVolume(vol: Float) {
-        _receiverVolume.value = vol
         AudioReceiverService.setVolume(vol)
+    }
+
+    fun toggleSenderMute() {
+        val context = getApplication<Application>()
+        val intent = Intent(context, AudioSenderService::class.java).apply {
+            action = AudioConstants.ACTION_TOGGLE_MUTE_SENDER
+        }
+        context.startService(intent)
     }
 
     fun refreshLocalIp() {
@@ -192,6 +324,19 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         val context = getApplication<Application>()
         val ip = _targetIp.value.trim()
         val port = _targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+
+        if (NetworkUtils.isValidIpList(ip) && !ip.endsWith(".255")) {
+            val matched = discoveredChannels.value.firstOrNull {
+                it.ip == ip && (it.source == ChannelSource.PHONE || it.source == ChannelSource.PC_MIC)
+            }
+            val type = if (matched?.source == ChannelSource.PC_MIC) {
+                RecentConnectionType.PC_MIC
+            } else {
+                RecentConnectionType.PHONE_TARGET
+            }
+            val label = matched?.name ?: if (ip.contains(",")) "Múltiplos receptores" else "Receptor"
+            recordRecentConnection(ip, label, type, port)
+        }
 
         val intent = Intent(context, AudioSenderService::class.java).apply {
             action = AudioConstants.ACTION_START_SENDER
@@ -218,12 +363,25 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         val context = getApplication<Application>()
         val isPcSource = _receiverSourceType.value == ReceiverSourceType.COMPUTER
         val port = if (isPcSource) pcPort else (_targetPort.value.toIntOrNull() ?: AudioConstants.DEFAULT_PORT)
+        val cleanPcIp = _pcIp.value.trim()
+
+        if (isPcSource && NetworkUtils.isValidIpAddress(cleanPcIp)) {
+            val matched = discoveredChannels.value.firstOrNull {
+                it.ip == cleanPcIp && it.source == ChannelSource.PC
+            }
+            recordRecentConnection(
+                ip = cleanPcIp,
+                label = matched?.name ?: "Computador",
+                type = RecentConnectionType.PC_AUDIO,
+                port = port
+            )
+        }
 
         val intent = Intent(context, AudioReceiverService::class.java).apply {
             action = AudioConstants.ACTION_START_RECEIVER
             putExtra(AudioConstants.EXTRA_LISTEN_PORT, port)
             if (isPcSource) {
-                putExtra(AudioConstants.EXTRA_PC_IP, _pcIp.value.trim())
+                putExtra(AudioConstants.EXTRA_PC_IP, cleanPcIp)
             }
         }
         context.startForegroundService(intent)
@@ -240,6 +398,73 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
         }
         context.startService(intent)
         nsdDiscoveryManager.stopAnnouncement()
+    }
+
+    private fun recordRecentConnection(
+        ip: String,
+        label: String,
+        type: RecentConnectionType,
+        port: Int
+    ) {
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty() || cleanIp == "0.0.0.0" || cleanIp == "255.255.255.255") return
+        val newItem = RecentConnection(
+            ip = cleanIp,
+            label = label.ifBlank { cleanIp },
+            type = type,
+            port = port,
+            timestamp = System.currentTimeMillis()
+        )
+        val updated = buildList {
+            add(newItem)
+            addAll(_recentConnections.value.filterNot { it.ip == cleanIp && it.type == type })
+        }.take(6)
+        _recentConnections.value = updated
+        saveRecentConnections(updated)
+    }
+
+    private fun loadRecentConnections(): List<RecentConnection> {
+        val raw = prefs.getString("pref_recent_connections", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val ip = obj.optString("ip").trim()
+                    if (ip.isEmpty()) continue
+                    val type = runCatching {
+                        RecentConnectionType.valueOf(obj.optString("type"))
+                    }.getOrNull() ?: RecentConnectionType.PHONE_TARGET
+                    add(
+                        RecentConnection(
+                            ip = ip,
+                            label = obj.optString("label", ip),
+                            type = type,
+                            port = obj.optInt("port", AudioConstants.DEFAULT_PORT),
+                            timestamp = obj.optLong("timestamp", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveRecentConnections(items: List<RecentConnection>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("ip", item.ip)
+                    put("label", item.label)
+                    put("type", item.type.name)
+                    put("port", item.port)
+                    put("timestamp", item.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString("pref_recent_connections", array.toString()).apply()
     }
 
     override fun onCleared() {

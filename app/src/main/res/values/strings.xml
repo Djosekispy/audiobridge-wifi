@@ -15,4 +15,12 @@
     <string name="stats_packet_loss">Pacotes perdidos:</string>
     <string name="drm_warning_title">Aviso de Protecção de Áudio (DRM)</string>
     <string name="drm_warning_desc">Algumas aplicações (como Netflix, Spotify em certas faixas, aplicações bancárias e chamadas telefónicas) proíbem a captura de áudio pelo sistema Android por motivos de segurança. Nesses casos, a aplicação transmitirá silêncio.</string>
+    <string name="tile_label">AudioBridge</string>
+    <string name="action_mute">Silenciar</string>
+    <string name="action_unmute">Retomar</string>
+    <string name="action_stop">Parar</string>
+    <string name="qr_code_show">Mostrar QR Code</string>
+    <string name="qr_code_scan">Ler QR Code</string>
+    <string name="recent_connections_title">Recentes</string>
+    <string name="toggle_theme">Alternar tema</string>
 </resources>
