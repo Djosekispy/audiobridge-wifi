@@ -15,19 +15,36 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Podcasts
+import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -39,11 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.service.AudioSourceType
@@ -179,111 +196,166 @@ fun AudioBridgeApp(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 18.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
+        },
+        bottomBar = {
+            BottomNavigationButtonsBar(
+                selectedMode = selectedMode,
+                onSelectMode = viewModel::selectMode
+            )
         }
     ) { innerPadding ->
-        Column(
+        Crossfade(
+            targetState = selectedMode,
+            label = "modeCrossfade",
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Seletor de abas leve e limpo (apenas texto)
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 440.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(3.dp)
-                    .testTag("mode_tab_row")
-            ) {
-                ModeTabItem(
-                    label = stringResource(R.string.sender_mode),
-                    selected = selectedMode == AppMode.SENDER,
-                    onClick = { viewModel.selectMode(AppMode.SENDER) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sender_tab")
-                )
-                ModeTabItem(
-                    label = stringResource(R.string.receiver_mode),
-                    selected = selectedMode == AppMode.RECEIVER,
-                    onClick = { viewModel.selectMode(AppMode.RECEIVER) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("receiver_tab")
-                )
-                ModeTabItem(
-                    label = "Canais",
-                    selected = selectedMode == AppMode.CHANNELS,
-                    onClick = { viewModel.selectMode(AppMode.CHANNELS) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("channels_tab")
-                )
+                .padding(innerPadding)
+        ) { mode ->
+            when (mode) {
+                AppMode.SENDER -> {
+                    SenderScreen(
+                        targetIp = targetIp,
+                        isTransmitting = isTransmitting,
+                        errorMessage = senderError,
+                        audioSourceType = audioSourceType,
+                        onIpChange = viewModel::setTargetIp,
+                        onAudioSourceChange = viewModel::setAudioSourceType,
+                        onStartClick = onRequestStartSender,
+                        onStopClick = onRequestStopSender
+                    )
+                }
+                AppMode.RECEIVER -> {
+                    ReceiverScreen(
+                        localIp = localIp,
+                        receiverSourceType = receiverSourceType,
+                        pcIp = pcIp,
+                        isReceiving = isReceiving,
+                        isConnecting = isReceiverConnecting,
+                        volume = receiverVolume,
+                        packetsCount = receiverPackets,
+                        errorMessage = receiverError,
+                        isPublicMode = isPublicMode,
+                        channelName = channelName,
+                        isAnnouncing = isAnnouncing,
+                        onReceiverSourceChange = viewModel::setReceiverSourceType,
+                        onPcIpChange = viewModel::setPcIp,
+                        onVolumeChange = viewModel::setReceiverVolume,
+                        onPublicModeToggle = viewModel::setPublicMode,
+                        onChannelNameChange = viewModel::setChannelName,
+                        onStartClick = onRequestStartReceiver,
+                        onStopClick = onRequestStopReceiver
+                    )
+                }
+                AppMode.CHANNELS -> {
+                    ChannelsScreen(
+                        discoveredChannels = discoveredChannels,
+                        isDiscovering = isDiscovering,
+                        selectedIp = targetIp,
+                        selectedPcIp = pcIp,
+                        onSelectChannel = viewModel::selectDiscoveredChannel,
+                        onRefresh = viewModel::startChannelDiscovery
+                    )
+                }
             }
+        }
+    }
+}
 
-            Crossfade(
-                targetState = selectedMode,
-                label = "modeCrossfade",
-                modifier = Modifier.fillMaxSize()
-            ) { mode ->
-                when (mode) {
-                    AppMode.SENDER -> {
-                        SenderScreen(
-                            targetIp = targetIp,
-                            isTransmitting = isTransmitting,
-                            errorMessage = senderError,
-                            audioSourceType = audioSourceType,
-                            onIpChange = viewModel::setTargetIp,
-                            onAudioSourceChange = viewModel::setAudioSourceType,
-                            onStartClick = onRequestStartSender,
-                            onStopClick = onRequestStopSender
-                        )
-                    }
-                    AppMode.RECEIVER -> {
-                        ReceiverScreen(
-                            localIp = localIp,
-                            receiverSourceType = receiverSourceType,
-                            pcIp = pcIp,
-                            isReceiving = isReceiving,
-                            isConnecting = isReceiverConnecting,
-                            volume = receiverVolume,
-                            packetsCount = receiverPackets,
-                            errorMessage = receiverError,
-                            isPublicMode = isPublicMode,
-                            channelName = channelName,
-                            isAnnouncing = isAnnouncing,
-                            onReceiverSourceChange = viewModel::setReceiverSourceType,
-                            onPcIpChange = viewModel::setPcIp,
-                            onVolumeChange = viewModel::setReceiverVolume,
-                            onPublicModeToggle = viewModel::setPublicMode,
-                            onChannelNameChange = viewModel::setChannelName,
-                            onStartClick = onRequestStartReceiver,
-                            onStopClick = onRequestStopReceiver
-                        )
-                    }
-                    AppMode.CHANNELS -> {
-                        ChannelsScreen(
-                            discoveredChannels = discoveredChannels,
-                            isDiscovering = isDiscovering,
-                            selectedIp = targetIp,
-                            selectedPcIp = pcIp,
-                            onSelectChannel = viewModel::selectDiscoveredChannel,
-                            onRefresh = viewModel::startChannelDiscovery
-                        )
-                    }
+/**
+ * Barra de navegação principal inferior com botões-tab tácteis,
+ * respeitando a área segura de gestos/botões do sistema.
+ */
+@Composable
+private fun BottomNavigationButtonsBar(
+    selectedMode: AppMode,
+    onSelectMode: (AppMode) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+        ) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 500.dp)
+                        .fillMaxWidth()
+                        .testTag("mode_tab_row"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BottomButtonTab(
+                        label = stringResource(R.string.sender_mode),
+                        selectedIcon = Icons.Rounded.Podcasts,
+                        unselectedIcon = Icons.Outlined.Podcasts,
+                        selected = selectedMode == AppMode.SENDER,
+                        onClick = { onSelectMode(AppMode.SENDER) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sender_tab")
+                    )
+                    BottomButtonTab(
+                        label = stringResource(R.string.receiver_mode),
+                        selectedIcon = Icons.Rounded.Headphones,
+                        unselectedIcon = Icons.Outlined.Headphones,
+                        selected = selectedMode == AppMode.RECEIVER,
+                        onClick = { onSelectMode(AppMode.RECEIVER) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("receiver_tab")
+                    )
+                    BottomButtonTab(
+                        label = "Canais",
+                        selectedIcon = Icons.Rounded.WifiTethering,
+                        unselectedIcon = Icons.Outlined.WifiTethering,
+                        selected = selectedMode == AppMode.CHANNELS,
+                        onClick = { onSelectMode(AppMode.CHANNELS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("channels_tab")
+                    )
                 }
             }
         }
@@ -291,34 +363,66 @@ fun AudioBridgeApp(
 }
 
 @Composable
-private fun ModeTabItem(
+private fun BottomButtonTab(
     label: String,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        label = "tabBg"
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        label = "bottomTabContainer"
     )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        label = "tabText"
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "bottomTabContent"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        } else {
+            Color.Transparent
+        },
+        label = "bottomTabBorder"
     )
 
-    Box(
-        contentAlignment = Alignment.Center,
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(bgColor)
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = label,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 13.sp,
-            color = textColor
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        ) {
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor
+            )
+        }
     }
 }
