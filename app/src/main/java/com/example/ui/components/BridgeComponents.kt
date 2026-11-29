@@ -28,13 +28,20 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,6 +71,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMono
+import com.example.viewmodel.RecentConnection
+import com.example.viewmodel.RecentConnectionType
 
 data class SegmentedOption<T>(
     val value: T,
@@ -461,6 +470,126 @@ fun StatusPill(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+        }
+    }
+}
+
+/**
+ * Linha discreta e compacta de ligações recentes para selecção rápida com 1 toque.
+ */
+@Composable
+fun RecentConnectionsRow(
+    connections: List<RecentConnection>,
+    selectedIp: String,
+    enabled: Boolean,
+    onSelect: (RecentConnection) -> Unit,
+    onRemove: (RecentConnection) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (connections.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Recentes",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(connections, key = { "${it.type}:${it.ip}" }) { item ->
+                val isSelected = selectedIp.trim() == item.ip
+                val icon = when (item.type) {
+                    RecentConnectionType.PC_AUDIO -> Icons.Rounded.Computer
+                    RecentConnectionType.PC_MIC -> Icons.Rounded.Mic
+                    RecentConnectionType.PHONE_TARGET -> Icons.Rounded.Smartphone
+                }
+                val displayText = if (item.label != item.ip && item.label != "Receptor" && item.label != "Computador") {
+                    "${item.label} • ${item.ip}"
+                } else {
+                    item.ip
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = enabled) { onSelect(item) }
+                        .testTag("recent_chip_${item.ip}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = displayText,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMono,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        IconButton(
+                            onClick = { onRemove(item) },
+                            enabled = enabled,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Remover ligação recente",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

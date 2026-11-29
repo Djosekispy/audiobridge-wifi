@@ -28,8 +28,11 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
   - Algoritmo de **Jitter Buffer** para reordenação de pacotes UDP e streaming TCP alinhado por frame estéreo para ligações ao computador.
   - Reprodução nativa via `AudioTrack` em modo `PERFORMANCE_MODE_LOW_LATENCY`.
   - Serviços de Foreground persistentes com `WakeLock` e `WifiLock` (e `MulticastLock` para Broadcast) para continuar a funcionar com o ecrã desligado.
-- **Interface Responsiva e Minimalista**:
+- **Interface Responsiva, Rápida e Minimalista**:
   - Construída com **Material 3** e adaptável a telemóveis, dobráveis e tablets (layout automático de 2 colunas em ecrãs largos via `BoxWithConstraints`).
+  - **Controlos na Notificação e Ecrã de Bloqueio**: Acções directas de **Silenciar / Retomar** e **Parar** sem abrir a aplicação.
+  - **Atalho no Painel Rápido (Quick Settings Tile)**: Active ou pare o AudioBridge directamente a partir da barra de estado do Android.
+  - **Ligação por QR Code & Recentes**: Gere um QR Code discreto no Receptor, leia-o com a câmara no Emissor e volte a ligar-se aos últimos IPs/PCs com 1 toque.
 
 ---
 

@@ -11,6 +11,10 @@
     <!-- Permissão de Microfone para captura de áudio em tempo real com AudioRecord -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Permissão de Câmara apenas para leitura de QR Code de ligação rápida -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <!-- Permissões de Serviços em Primeiro Plano e Energia -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -49,6 +53,17 @@
             android:name=".service.AudioReceiverService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".service.AudioBridgeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_audiobridge"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
     </application>
 

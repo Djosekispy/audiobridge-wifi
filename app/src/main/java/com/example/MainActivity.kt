@@ -2,8 +2,12 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon as AndroidIcon
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Podcasts
@@ -45,6 +50,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -63,6 +69,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.AudioConstants
+import com.example.service.AudioBridgeTileService
 import com.example.service.AudioSourceType
 import com.example.ui.components.ChannelsScreen
 import com.example.ui.components.ReceiverScreen
@@ -70,6 +78,7 @@ import com.example.ui.components.SenderScreen
 import com.example.ui.theme.AudioBridgeTheme
 import com.example.viewmodel.AppMode
 import com.example.viewmodel.AudioBridgeViewModel
+import com.example.viewmodel.RecentConnectionType
 
 class MainActivity : ComponentActivity() {
 
@@ -111,6 +120,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleTileLaunchIntent(intent)
 
         setContent {
             AudioBridgeTheme {
@@ -123,8 +133,51 @@ class MainActivity : ComponentActivity() {
                         onRequestStartSender = { checkPermissionsAndStartSender() },
                         onRequestStopSender = { viewModel.stopSender() },
                         onRequestStartReceiver = { viewModel.startReceiver() },
-                        onRequestStopReceiver = { viewModel.stopReceiver() }
+                        onRequestStopReceiver = { viewModel.stopReceiver() },
+                        onRequestAddQuickTile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            { requestAddQuickSettingsTile() }
+                        } else {
+                            null
+                        }
                     )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleTileLaunchIntent(intent)
+    }
+
+    private fun handleTileLaunchIntent(intent: Intent?) {
+        val autoStart = intent?.getBooleanExtra(AudioConstants.EXTRA_TILE_AUTO_START, false) == true
+        if (!autoStart) return
+        intent?.removeExtra(AudioConstants.EXTRA_TILE_AUTO_START)
+
+        when (viewModel.selectedMode.value) {
+            AppMode.SENDER -> checkPermissionsAndStartSender()
+            AppMode.RECEIVER -> viewModel.startReceiver()
+            AppMode.CHANNELS -> Unit
+        }
+    }
+
+    private fun requestAddQuickSettingsTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val statusBarManager = getSystemService(StatusBarManager::class.java)
+            statusBarManager?.requestAddTileService(
+                ComponentName(this, AudioBridgeTileService::class.java),
+                getString(R.string.tile_label),
+                AndroidIcon.createWithResource(this, R.drawable.ic_tile_audiobridge),
+                ContextCompat.getMainExecutor(this)
+            ) { resultCode ->
+                when (resultCode) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                        Toast.makeText(this, "Atalho adicionado ao painel rápido.", Toast.LENGTH_SHORT).show()
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                        Toast.makeText(this, "O atalho já está no painel rápido.", Toast.LENGTH_SHORT).show()
+                    else -> Unit
                 }
             }
         }
@@ -168,7 +221,8 @@ fun AudioBridgeApp(
     onRequestStartSender: () -> Unit,
     onRequestStopSender: () -> Unit,
     onRequestStartReceiver: () -> Unit,
-    onRequestStopReceiver: () -> Unit
+    onRequestStopReceiver: () -> Unit,
+    onRequestAddQuickTile: (() -> Unit)? = null
 ) {
     val selectedMode by viewModel.selectedMode.collectAsStateWithLifecycle()
     val targetIp by viewModel.targetIp.collectAsStateWithLifecycle()
@@ -176,6 +230,7 @@ fun AudioBridgeApp(
     val receiverSourceType by viewModel.receiverSourceType.collectAsStateWithLifecycle()
     val localIp by viewModel.localIp.collectAsStateWithLifecycle()
     val receiverVolume by viewModel.receiverVolume.collectAsStateWithLifecycle()
+    val recentConnections by viewModel.recentConnections.collectAsStateWithLifecycle()
 
     val isPublicMode by viewModel.isPublicMode.collectAsStateWithLifecycle()
     val channelName by viewModel.channelName.collectAsStateWithLifecycle()
@@ -185,12 +240,20 @@ fun AudioBridgeApp(
     val audioSourceType by viewModel.audioSourceType.collectAsStateWithLifecycle()
 
     val isTransmitting by viewModel.isTransmitting.collectAsStateWithLifecycle()
+    val isSenderMuted by viewModel.isSenderMuted.collectAsStateWithLifecycle()
     val senderError by viewModel.senderError.collectAsStateWithLifecycle()
 
     val isReceiving by viewModel.isReceiving.collectAsStateWithLifecycle()
     val isReceiverConnecting by viewModel.isReceiverConnecting.collectAsStateWithLifecycle()
     val receiverPackets by viewModel.receiverPacketsCount.collectAsStateWithLifecycle()
     val receiverError by viewModel.receiverError.collectAsStateWithLifecycle()
+
+    val senderRecents = recentConnections.filter {
+        it.type == RecentConnectionType.PHONE_TARGET || it.type == RecentConnectionType.PC_MIC
+    }
+    val receiverPcRecents = recentConnections.filter {
+        it.type == RecentConnectionType.PC_AUDIO
+    }
 
     Scaffold(
         topBar = {
@@ -221,6 +284,23 @@ fun AudioBridgeApp(
                         )
                     }
                 },
+                actions = {
+                    if (onRequestAddQuickTile != null) {
+                        IconButton(
+                            onClick = onRequestAddQuickTile,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("add_qs_tile_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DashboardCustomize,
+                                contentDescription = "Adicionar atalho ao painel rápido",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -245,11 +325,17 @@ fun AudioBridgeApp(
                     SenderScreen(
                         targetIp = targetIp,
                         isTransmitting = isTransmitting,
+                        isMuted = isSenderMuted,
                         errorMessage = senderError,
                         audioSourceType = audioSourceType,
+                        recentConnections = senderRecents,
                         onIpChange = viewModel::setTargetIp,
                         onBroadcastClick = viewModel::setBroadcastTarget,
+                        onQrScanned = viewModel::applyScannedQrTarget,
+                        onSelectRecent = viewModel::applyRecentConnection,
+                        onRemoveRecent = viewModel::removeRecentConnection,
                         onAudioSourceChange = viewModel::setAudioSourceType,
+                        onToggleMute = viewModel::toggleSenderMute,
                         onStartClick = onRequestStartSender,
                         onStopClick = onRequestStopSender
                     )
@@ -267,8 +353,11 @@ fun AudioBridgeApp(
                         isPublicMode = isPublicMode,
                         channelName = channelName,
                         isAnnouncing = isAnnouncing,
+                        recentPcConnections = receiverPcRecents,
                         onReceiverSourceChange = viewModel::setReceiverSourceType,
                         onPcIpChange = viewModel::setPcIp,
+                        onSelectRecentPc = viewModel::applyRecentConnection,
+                        onRemoveRecent = viewModel::removeRecentConnection,
                         onVolumeChange = viewModel::setReceiverVolume,
                         onPublicModeToggle = viewModel::setPublicMode,
                         onChannelNameChange = viewModel::setChannelName,

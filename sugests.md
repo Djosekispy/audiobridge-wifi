@@ -34,13 +34,13 @@ Este documento reúne ideias e melhorias planeadas para o **AudioBridge**. Se qu
 
 ## 3. Experiência de Utilização (UX) no Android
 
-- [ ] **Controlos rápidos na notificação e ecrã de bloqueio**
+- [x] **Controlos rápidos na notificação e ecrã de bloqueio**
   - Adicionar acções de **Silenciar / Retomar** e **Parar** directamente na notificação persistente do serviço em segundo plano.
-- [ ] **Quick Settings Tile (Atalho no painel rápido do Android)**
+- [x] **Quick Settings Tile (Atalho no painel rápido do Android)**
   - Permitir activar ou parar o AudioBridge directamente a partir dos atalhos rápidos da barra de estado do Android.
-- [ ] **Histórico de ligações recentes**
+- [x] **Histórico de ligações recentes**
   - Guardar os últimos IPs/computadores utilizados para permitir ligação rápida com 1 toque.
-- [ ] **Ligação por QR Code**
+- [x] **Ligação por QR Code**
   - Gerar um QR Code discreto no modo *Receptor* para que o telemóvel emissor leia o IP instantaneamente através da câmara.
 
 ---

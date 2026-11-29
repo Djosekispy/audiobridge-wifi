@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,8 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
 import com.example.audio.AudioConstants
 import com.example.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
@@ -82,12 +85,19 @@ class AudioSenderService : Service() {
         private val _audioSourceType = MutableStateFlow(AudioSourceType.SYSTEM_AUDIO)
         val audioSourceType: StateFlow<AudioSourceType> = _audioSourceType.asStateFlow()
 
+        private val _isMuted = MutableStateFlow(false)
+        val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
+
         fun setTestToneEnabled(enabled: Boolean) {
             _isTestToneEnabled.value = enabled
         }
 
         fun setAudioSourceType(type: AudioSourceType) {
             _audioSourceType.value = type
+        }
+
+        fun setMuted(muted: Boolean) {
+            _isMuted.value = muted
         }
     }
 
@@ -105,6 +115,12 @@ class AudioSenderService : Service() {
             stopTransmission()
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        if (action == AudioConstants.ACTION_TOGGLE_MUTE_SENDER) {
+            _isMuted.value = !_isMuted.value
+            updateNotification()
+            return START_STICKY
         }
 
         if (action == AudioConstants.ACTION_START_SENDER) {
@@ -127,6 +143,7 @@ class AudioSenderService : Service() {
                 return START_NOT_STICKY
             }
 
+            _isMuted.value = false
             startForegroundServiceNotification(_audioSourceType.value)
             startAudioCaptureAndStream(resultCode, resultData, targetIp, targetPort, _audioSourceType.value)
         }
@@ -135,12 +152,7 @@ class AudioSenderService : Service() {
     }
 
     private fun startForegroundServiceNotification(sourceType: AudioSourceType) {
-        val contentText = if (sourceType == AudioSourceType.MICROPHONE) {
-            "AudioBridge: Microfone em direto"
-        } else {
-            "AudioBridge: Transmissão de áudio ativa"
-        }
-        val notification = createNotification(contentText)
+        val notification = createNotification(buildStatusText(sourceType, _isMuted.value))
 
         if (sourceType == AudioSourceType.MICROPHONE) {
             // No Android 11+ (API 30+), declara explicitamente o tipo microfone; no Android 10 usa notificação padrão
@@ -166,13 +178,64 @@ class AudioSenderService : Service() {
         }
     }
 
+    private fun buildStatusText(sourceType: AudioSourceType, muted: Boolean): String {
+        return when {
+            muted -> "Emissão silenciada"
+            sourceType == AudioSourceType.MICROPHONE -> "Microfone em directo"
+            else -> "Transmissão de áudio activa"
+        }
+    }
+
+    private fun updateNotification() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(
+            NOTIFICATION_ID,
+            createNotification(buildStatusText(_audioSourceType.value, _isMuted.value))
+        )
+    }
+
     private fun createNotification(contentText: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            100,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val mutePendingIntent = PendingIntent.getService(
+            this,
+            101,
+            Intent(this, AudioSenderService::class.java).apply {
+                action = AudioConstants.ACTION_TOGGLE_MUTE_SENDER
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            102,
+            Intent(this, AudioSenderService::class.java).apply {
+                action = AudioConstants.ACTION_STOP_SENDER
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val muted = _isMuted.value
+        val muteLabel = if (muted) getString(R.string.action_unmute) else getString(R.string.action_mute)
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AudioBridge (Emissor)")
             .setContentText(contentText)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(openAppIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, muteLabel, mutePendingIntent)
+            .addAction(0, getString(R.string.action_stop), stopPendingIntent)
             .build()
     }
 
@@ -359,6 +422,7 @@ class AudioSenderService : Service() {
                 }
 
                 _isTransmitting.value = true
+                AudioBridgeTileService.requestTileRefresh(this@AudioSenderService)
 
                 val payloadBuffer = ByteArray(AudioConstants.PAYLOAD_SIZE_BYTES)
                 val monoReadBuffer = if (isMonoCapture) ByteArray(AudioConstants.PAYLOAD_SIZE_BYTES / 2) else ByteArray(0)
@@ -425,6 +489,9 @@ class AudioSenderService : Service() {
                     }
 
                     if (bytesRead > 0) {
+                        if (_isMuted.value) {
+                            payloadBuffer.fill(0, 0, bytesRead)
+                        }
                         calculateAudioPeak(payloadBuffer, bytesRead)
 
                         val timestampMs = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
@@ -511,7 +578,9 @@ class AudioSenderService : Service() {
         datagramSocket = null
 
         _isTransmitting.value = false
+        _isMuted.value = false
         _audioPeakLevel.value = 0f
+        AudioBridgeTileService.requestTileRefresh(this)
     }
 
     override fun onDestroy() {

@@ -3,6 +3,7 @@ package com.example.service
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
 import com.example.audio.AudioConstants
 import com.example.audio.JitterBuffer
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +83,12 @@ class AudioReceiverService : Service() {
         private val _volume = MutableStateFlow(1.0f)
         val volume: StateFlow<Float> = _volume.asStateFlow()
 
+        private val _isMuted = MutableStateFlow(false)
+        val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
+
+        private var preMuteVolume = 1.0f
+        private var lastIsPcMode = false
+
         private val _latencyMs = MutableStateFlow(0L)
         val latencyMs: StateFlow<Long> = _latencyMs.asStateFlow()
 
@@ -94,6 +103,12 @@ class AudioReceiverService : Service() {
 
         fun setVolume(vol: Float) {
             val clamped = vol.coerceIn(0f, 1f)
+            if (clamped > 0f) {
+                preMuteVolume = clamped
+                _isMuted.value = false
+            } else {
+                _isMuted.value = true
+            }
             _volume.value = clamped
         }
     }
@@ -114,11 +129,17 @@ class AudioReceiverService : Service() {
             return START_NOT_STICKY
         }
 
+        if (action == AudioConstants.ACTION_TOGGLE_MUTE_RECEIVER) {
+            toggleMute()
+            return START_STICKY
+        }
+
         if (action == AudioConstants.ACTION_START_RECEIVER) {
             val listenPort = intent.getIntExtra(AudioConstants.EXTRA_LISTEN_PORT, AudioConstants.DEFAULT_PORT)
             val pcIp = intent.getStringExtra(AudioConstants.EXTRA_PC_IP)?.trim().orEmpty()
+            lastIsPcMode = pcIp.isNotEmpty()
 
-            startForegroundServiceNotification(pcIp.isNotEmpty())
+            startForegroundServiceNotification(lastIsPcMode)
             acquireLocks()
 
             if (pcIp.isNotEmpty()) {
@@ -126,18 +147,45 @@ class AudioReceiverService : Service() {
             } else {
                 startLocalNetworkReceiver(listenPort)
             }
+            AudioBridgeTileService.requestTileRefresh(this)
         }
 
         return START_STICKY
     }
 
-    private fun startForegroundServiceNotification(isPcMode: Boolean) {
-        val contentText = if (isPcMode) {
-            "AudioBridge: Ligado ao computador"
+    private fun toggleMute() {
+        if (_isMuted.value || _volume.value == 0f) {
+            val restored = preMuteVolume.coerceIn(0.15f, 1f)
+            _isMuted.value = false
+            _volume.value = restored
+            try { audioTrack?.setVolume(restored) } catch (_: Exception) {}
         } else {
-            "AudioBridge: Receptor Ativo"
+            preMuteVolume = _volume.value.coerceAtLeast(0.15f)
+            _isMuted.value = true
+            _volume.value = 0f
+            try { audioTrack?.setVolume(0f) } catch (_: Exception) {}
         }
-        val notification = createNotification(contentText)
+        updateNotification()
+    }
+
+    private fun buildStatusText(isPcMode: Boolean, muted: Boolean): String {
+        return when {
+            muted -> "Som silenciado"
+            isPcMode -> "Ligado ao computador"
+            else -> "Receptor activo"
+        }
+    }
+
+    private fun updateNotification() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(
+            NOTIFICATION_ID,
+            createNotification(buildStatusText(lastIsPcMode, _isMuted.value))
+        )
+    }
+
+    private fun startForegroundServiceNotification(isPcMode: Boolean) {
+        val notification = createNotification(buildStatusText(isPcMode, _isMuted.value))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -150,12 +198,47 @@ class AudioReceiverService : Service() {
     }
 
     private fun createNotification(contentText: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            200,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val mutePendingIntent = PendingIntent.getService(
+            this,
+            201,
+            Intent(this, AudioReceiverService::class.java).apply {
+                action = AudioConstants.ACTION_TOGGLE_MUTE_RECEIVER
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            202,
+            Intent(this, AudioReceiverService::class.java).apply {
+                action = AudioConstants.ACTION_STOP_RECEIVER
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val muted = _isMuted.value || _volume.value == 0f
+        val muteLabel = if (muted) getString(R.string.action_unmute) else getString(R.string.action_mute)
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AudioBridge (Receptor)")
             .setContentText(contentText)
             .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(openAppIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, muteLabel, mutePendingIntent)
+            .addAction(0, getString(R.string.action_stop), stopPendingIntent)
             .build()
     }
 
@@ -576,6 +659,7 @@ class AudioReceiverService : Service() {
     private fun stopReceiver() {
         stopReceiverResourcesOnly()
         releaseLocks()
+        AudioBridgeTileService.requestTileRefresh(this)
     }
 
     private fun releaseLocks() {

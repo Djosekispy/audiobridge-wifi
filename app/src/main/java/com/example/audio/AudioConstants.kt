@@ -28,8 +28,10 @@ object AudioConstants {
     // Constantes de Intent / Actions
     const val ACTION_START_SENDER = "com.example.audiobridge.START_SENDER"
     const val ACTION_STOP_SENDER = "com.example.audiobridge.STOP_SENDER"
+    const val ACTION_TOGGLE_MUTE_SENDER = "com.example.audiobridge.TOGGLE_MUTE_SENDER"
     const val ACTION_START_RECEIVER = "com.example.audiobridge.START_RECEIVER"
     const val ACTION_STOP_RECEIVER = "com.example.audiobridge.STOP_RECEIVER"
+    const val ACTION_TOGGLE_MUTE_RECEIVER = "com.example.audiobridge.TOGGLE_MUTE_RECEIVER"
 
     const val EXTRA_RESULT_CODE = "extra_result_code"
     const val EXTRA_RESULT_DATA = "extra_result_data"
@@ -38,4 +40,5 @@ object AudioConstants {
     const val EXTRA_LISTEN_PORT = "extra_listen_port"
     const val EXTRA_AUDIO_SOURCE = "extra_audio_source"
     const val EXTRA_PC_IP = "extra_pc_ip"
+    const val EXTRA_TILE_AUTO_START = "extra_tile_auto_start"
 }
