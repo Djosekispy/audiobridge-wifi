@@ -23,11 +23,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class AppMode {
-    SENDER, RECEIVER, CHANNELS
+    SENDER, RECEIVER, CHANNELS, RECENTS
 }
 
 enum class ReceiverSourceType {
     PHONE_NETWORK, COMPUTER
+}
+
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK
 }
 
 enum class RecentConnectionType {
@@ -88,6 +92,16 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     private val _recentConnections = MutableStateFlow(loadRecentConnections())
     val recentConnections: StateFlow<List<RecentConnection>> = _recentConnections.asStateFlow()
 
+    // Preferência de tema (Claro / Escuro / Sistema)
+    private val _themeMode = MutableStateFlow(
+        try {
+            ThemeMode.valueOf(prefs.getString("pref_theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+        } catch (_: Exception) {
+            ThemeMode.SYSTEM
+        }
+    )
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
     // Configurações do Modo Público e Anúncio de IP
     private val _isPublicMode = MutableStateFlow(prefs.getBoolean("pref_public_mode", true))
     val isPublicMode: StateFlow<Boolean> = _isPublicMode.asStateFlow()
@@ -132,6 +146,12 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     fun setAudioSourceType(type: AudioSourceType) {
         AudioSenderService.setAudioSourceType(type)
         AudioBridgeTileService.requestTileRefresh(getApplication())
+    }
+
+    fun toggleTheme(currentlyDark: Boolean) {
+        val next = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        _themeMode.value = next
+        prefs.edit().putString("pref_theme_mode", next.name).apply()
     }
 
     fun setReceiverSourceType(type: ReceiverSourceType) {
@@ -206,15 +226,18 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
                 setPcIp(item.ip)
                 pcPort = item.port
                 setReceiverSourceType(ReceiverSourceType.COMPUTER)
+                selectMode(AppMode.RECEIVER)
             }
             RecentConnectionType.PC_MIC -> {
                 setTargetPort(item.port.toString())
                 setTargetIp(item.ip)
                 setAudioSourceType(AudioSourceType.MICROPHONE)
+                selectMode(AppMode.SENDER)
             }
             RecentConnectionType.PHONE_TARGET -> {
                 setTargetPort(item.port.toString())
                 setTargetIp(item.ip)
+                selectMode(AppMode.SENDER)
             }
         }
         recordRecentConnection(item.ip, item.label, item.type, item.port)

@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMono
 import com.example.utils.NetworkUtils
-import com.example.viewmodel.RecentConnection
 import com.example.viewmodel.ReceiverSourceType
 
 @Composable
@@ -72,11 +71,8 @@ fun ReceiverScreen(
     isPublicMode: Boolean,
     channelName: String,
     isAnnouncing: Boolean,
-    recentPcConnections: List<RecentConnection> = emptyList(),
     onReceiverSourceChange: (ReceiverSourceType) -> Unit,
     onPcIpChange: (String) -> Unit,
-    onSelectRecentPc: (RecentConnection) -> Unit = {},
-    onRemoveRecent: (RecentConnection) -> Unit = {},
     onVolumeChange: (Float) -> Unit,
     onPublicModeToggle: (Boolean) -> Unit,
     onChannelNameChange: (String) -> Unit,
@@ -93,8 +89,8 @@ fun ReceiverScreen(
 
     val statusColor by animateColorAsState(
         targetValue = when {
-            isActuallyReceiving -> Color(0xFF10B981)
-            isReceiving || isConnecting -> Color(0xFFF59E0B)
+            isActuallyReceiving -> MaterialTheme.colorScheme.secondary
+            isReceiving || isConnecting -> MaterialTheme.colorScheme.tertiary
             errorMessage != null -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.outline
         },
@@ -145,7 +141,6 @@ fun ReceiverScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Tabs secundárias no topo (estilo linha/tab simples)
             TopUnderlineTabs(
                 options = sourceOptions,
                 selectedValue = receiverSourceType,
@@ -169,7 +164,7 @@ fun ReceiverScreen(
                         Column(
                             modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             if (isComputerMode) {
                                 IpAddressField(
@@ -180,16 +175,6 @@ fun ReceiverScreen(
                                     testTag = "pc_ip_input",
                                     context = context,
                                     onIpChange = onPcIpChange
-                                )
-                                RecentConnectionsRow(
-                                    connections = recentPcConnections,
-                                    selectedIp = pcIp,
-                                    enabled = !isReceiving,
-                                    onSelect = { item ->
-                                        onSelectRecentPc(item)
-                                        onStartClick()
-                                    },
-                                    onRemove = onRemoveRecent
                                 )
                             } else {
                                 LocalIpCard(
@@ -235,7 +220,7 @@ fun ReceiverScreen(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         if (isComputerMode) {
                             IpAddressField(
@@ -246,16 +231,6 @@ fun ReceiverScreen(
                                 testTag = "pc_ip_input",
                                 context = context,
                                 onIpChange = onPcIpChange
-                            )
-                            RecentConnectionsRow(
-                                connections = recentPcConnections,
-                                selectedIp = pcIp,
-                                enabled = !isReceiving,
-                                onSelect = { item ->
-                                    onSelectRecentPc(item)
-                                    onStartClick()
-                                },
-                                onRemove = onRemoveRecent
                             )
                         } else {
                             LocalIpCard(
@@ -306,7 +281,7 @@ private fun LocalIpCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -378,7 +353,7 @@ private fun VolumeControlRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -430,7 +405,7 @@ private fun VisibilityCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -466,15 +441,17 @@ private fun VisibilityCard(
                     placeholder = {
                         Text(
                             text = "Nome do canal",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     ),

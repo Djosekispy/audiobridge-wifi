@@ -125,14 +125,14 @@ fun ChannelsScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.size(64.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.WifiTethering,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(30.dp)
                                     )
                                 }
@@ -236,9 +236,9 @@ private fun ChannelListItem(
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
             color = if (isSelected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                MaterialTheme.colorScheme.outlineVariant
             }
         ),
         tonalElevation = 1.dp,

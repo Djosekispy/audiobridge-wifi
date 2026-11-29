@@ -22,4 +22,5 @@
     <string name="qr_code_show">Mostrar QR Code</string>
     <string name="qr_code_scan">Ler QR Code</string>
     <string name="recent_connections_title">Recentes</string>
+    <string name="toggle_theme">Alternar tema</string>
 </resources>

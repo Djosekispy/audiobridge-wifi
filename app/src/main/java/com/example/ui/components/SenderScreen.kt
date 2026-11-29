@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -56,7 +55,6 @@ import androidx.core.content.ContextCompat
 import com.example.service.AudioSourceType
 import com.example.utils.NetworkUtils
 import com.example.utils.ParsedQrTarget
-import com.example.viewmodel.RecentConnection
 
 @Composable
 fun SenderScreen(
@@ -65,12 +63,9 @@ fun SenderScreen(
     isMuted: Boolean = false,
     errorMessage: String?,
     audioSourceType: AudioSourceType,
-    recentConnections: List<RecentConnection> = emptyList(),
     onIpChange: (String) -> Unit,
     onBroadcastClick: () -> Unit,
     onQrScanned: (ParsedQrTarget) -> Unit = {},
-    onSelectRecent: (RecentConnection) -> Unit = {},
-    onRemoveRecent: (RecentConnection) -> Unit = {},
     onAudioSourceChange: (AudioSourceType) -> Unit,
     onToggleMute: () -> Unit = {},
     onStartClick: () -> Unit,
@@ -118,10 +113,13 @@ fun SenderScreen(
         )
     }
 
+    val activeGreen = MaterialTheme.colorScheme.secondary
+    val mutedAmber = MaterialTheme.colorScheme.tertiary
+
     val statusColor by animateColorAsState(
         targetValue = when {
-            isTransmitting && isMuted -> Color(0xFFF59E0B)
-            isTransmitting -> Color(0xFF10B981)
+            isTransmitting && isMuted -> mutedAmber
+            isTransmitting -> activeGreen
             errorMessage != null -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.outline
         },
@@ -205,17 +203,6 @@ fun SenderScreen(
                                     Toast.makeText(context, "Modo Broadcast (todos na rede)", Toast.LENGTH_SHORT).show()
                                 }
                             )
-
-                            RecentConnectionsRow(
-                                connections = recentConnections,
-                                selectedIp = targetIp,
-                                enabled = !isTransmitting,
-                                onSelect = { item ->
-                                    onSelectRecent(item)
-                                    onStartClick()
-                                },
-                                onRemove = onRemoveRecent
-                            )
                         }
 
                         Column(
@@ -227,7 +214,7 @@ fun SenderScreen(
                                 isActive = isTransmitting,
                                 isEnabled = isValidIp,
                                 idleLabel = "Emitir",
-                                pulseColor = Color(0xFF10B981),
+                                pulseColor = activeGreen,
                                 testTag = if (isTransmitting) "stop_sender_button" else "start_sender_button",
                                 onClick = { if (isTransmitting) onStopClick() else onStartClick() }
                             )
@@ -249,7 +236,7 @@ fun SenderScreen(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -276,22 +263,11 @@ fun SenderScreen(
                             )
                         }
 
-                        RecentConnectionsRow(
-                            connections = recentConnections,
-                            selectedIp = targetIp,
-                            enabled = !isTransmitting,
-                            onSelect = { item ->
-                                onSelectRecent(item)
-                                onStartClick()
-                            },
-                            onRemove = onRemoveRecent
-                        )
-
                         StudioActionButton(
                             isActive = isTransmitting,
                             isEnabled = isValidIp,
                             idleLabel = "Emitir",
-                            pulseColor = Color(0xFF10B981),
+                            pulseColor = activeGreen,
                             testTag = if (isTransmitting) "stop_sender_button" else "start_sender_button",
                             onClick = { if (isTransmitting) onStopClick() else onStartClick() },
                             modifier = Modifier.padding(top = 4.dp)
@@ -361,7 +337,7 @@ private fun QuickActionPill(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = modifier
             .height(48.dp)
@@ -412,9 +388,9 @@ private fun SenderMutePill(
         border = BorderStroke(
             width = 1.dp,
             color = if (isMuted) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.error
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                MaterialTheme.colorScheme.outlineVariant
             }
         ),
         modifier = Modifier
@@ -429,8 +405,8 @@ private fun SenderMutePill(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = if (isMuted) "Retomar áudio" else "Silenciar emissão",
-                tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = if (isMuted) "Retomar emissão" else "Silenciar emissão",
+                tint = if (isMuted) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))

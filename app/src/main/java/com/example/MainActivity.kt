@@ -21,6 +21,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,11 +40,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -66,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,11 +80,13 @@ import com.example.service.AudioBridgeTileService
 import com.example.service.AudioSourceType
 import com.example.ui.components.ChannelsScreen
 import com.example.ui.components.ReceiverScreen
+import com.example.ui.components.RecentsScreen
 import com.example.ui.components.SenderScreen
 import com.example.ui.theme.AudioBridgeTheme
 import com.example.viewmodel.AppMode
 import com.example.viewmodel.AudioBridgeViewModel
 import com.example.viewmodel.RecentConnectionType
+import com.example.viewmodel.ThemeMode
 
 class MainActivity : ComponentActivity() {
 
@@ -123,13 +131,23 @@ class MainActivity : ComponentActivity() {
         handleTileLaunchIntent(intent)
 
         setContent {
-            AudioBridgeTheme {
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
+
+            AudioBridgeTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     AudioBridgeApp(
                         viewModel = viewModel,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
                         onRequestStartSender = { checkPermissionsAndStartSender() },
                         onRequestStopSender = { viewModel.stopSender() },
                         onRequestStartReceiver = { viewModel.startReceiver() },
@@ -159,7 +177,7 @@ class MainActivity : ComponentActivity() {
         when (viewModel.selectedMode.value) {
             AppMode.SENDER -> checkPermissionsAndStartSender()
             AppMode.RECEIVER -> viewModel.startReceiver()
-            AppMode.CHANNELS -> Unit
+            AppMode.CHANNELS, AppMode.RECENTS -> Unit
         }
     }
 
@@ -218,6 +236,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AudioBridgeApp(
     viewModel: AudioBridgeViewModel,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     onRequestStartSender: () -> Unit,
     onRequestStopSender: () -> Unit,
     onRequestStartReceiver: () -> Unit,
@@ -248,16 +268,24 @@ fun AudioBridgeApp(
     val receiverPackets by viewModel.receiverPacketsCount.collectAsStateWithLifecycle()
     val receiverError by viewModel.receiverError.collectAsStateWithLifecycle()
 
-    val senderRecents = recentConnections.filter {
-        it.type == RecentConnectionType.PHONE_TARGET || it.type == RecentConnectionType.PC_MIC
-    }
-    val receiverPcRecents = recentConnections.filter {
-        it.type == RecentConnectionType.PC_AUDIO
-    }
-
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("theme_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (isDarkTheme) "Mudar para modo claro" else "Mudar para modo escuro",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                },
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -272,7 +300,7 @@ fun AudioBridgeApp(
                                 Icon(
                                     imageVector = Icons.Rounded.GraphicEq,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -280,7 +308,8 @@ fun AudioBridgeApp(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
@@ -328,12 +357,9 @@ fun AudioBridgeApp(
                         isMuted = isSenderMuted,
                         errorMessage = senderError,
                         audioSourceType = audioSourceType,
-                        recentConnections = senderRecents,
                         onIpChange = viewModel::setTargetIp,
                         onBroadcastClick = viewModel::setBroadcastTarget,
                         onQrScanned = viewModel::applyScannedQrTarget,
-                        onSelectRecent = viewModel::applyRecentConnection,
-                        onRemoveRecent = viewModel::removeRecentConnection,
                         onAudioSourceChange = viewModel::setAudioSourceType,
                         onToggleMute = viewModel::toggleSenderMute,
                         onStartClick = onRequestStartSender,
@@ -353,11 +379,8 @@ fun AudioBridgeApp(
                         isPublicMode = isPublicMode,
                         channelName = channelName,
                         isAnnouncing = isAnnouncing,
-                        recentPcConnections = receiverPcRecents,
                         onReceiverSourceChange = viewModel::setReceiverSourceType,
                         onPcIpChange = viewModel::setPcIp,
-                        onSelectRecentPc = viewModel::applyRecentConnection,
-                        onRemoveRecent = viewModel::removeRecentConnection,
                         onVolumeChange = viewModel::setReceiverVolume,
                         onPublicModeToggle = viewModel::setPublicMode,
                         onChannelNameChange = viewModel::setChannelName,
@@ -376,6 +399,25 @@ fun AudioBridgeApp(
                         onRefresh = viewModel::startChannelDiscovery
                     )
                 }
+                AppMode.RECENTS -> {
+                    RecentsScreen(
+                        recentConnections = recentConnections,
+                        selectedTargetIp = targetIp,
+                        selectedPcIp = pcIp,
+                        onSelectRecent = { item ->
+                            viewModel.applyRecentConnection(item)
+                            if (item.type == RecentConnectionType.PC_AUDIO) {
+                                onRequestStartReceiver()
+                            } else {
+                                onRequestStartSender()
+                            }
+                        },
+                        onRemoveRecent = viewModel::removeRecentConnection,
+                        onClearAll = {
+                            viewModel.clearRecentConnections(RecentConnectionType.entries.toSet())
+                        }
+                    )
+                }
             }
         }
     }
@@ -392,7 +434,7 @@ private fun BottomNavigationButtonsBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+        tonalElevation = 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -401,20 +443,20 @@ private fun BottomNavigationButtonsBar(
         ) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                color = MaterialTheme.colorScheme.outlineVariant
             )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 500.dp)
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .testTag("mode_tab_row"),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BottomButtonTab(
@@ -447,6 +489,16 @@ private fun BottomNavigationButtonsBar(
                             .weight(1f)
                             .testTag("channels_tab")
                     )
+                    BottomButtonTab(
+                        label = "Recentes",
+                        selectedIcon = Icons.Rounded.History,
+                        unselectedIcon = Icons.Outlined.History,
+                        selected = selectedMode == AppMode.RECENTS,
+                        onClick = { onSelectMode(AppMode.RECENTS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("recents_tab")
+                    )
                 }
             }
         }
@@ -466,13 +518,13 @@ private fun BottomButtonTab(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            MaterialTheme.colorScheme.surfaceContainer
         },
         label = "bottomTabContainer"
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
@@ -480,7 +532,7 @@ private fun BottomButtonTab(
     )
     val borderColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
         } else {
             Color.Transparent
         },
@@ -492,14 +544,14 @@ private fun BottomButtonTab(
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
-            .height(52.dp)
+            .height(54.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            modifier = Modifier.padding(horizontal = 4.dp)
         ) {
             Icon(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
@@ -512,6 +564,9 @@ private fun BottomButtonTab(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 color = contentColor
             )
         }
