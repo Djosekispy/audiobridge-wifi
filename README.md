@@ -69,11 +69,13 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
    ```
 2. Abra o projecto no **Android Studio (Ladybug ou mais recente)**.
 3. Ligue o(s) dispositivo(s) Android via USB ou Wi-Fi ADB.
-4. Execute o build no Gradle:
+4. Execute o build no Gradle ou corra os testes unitários:
    ```bash
    ./gradlew assembleDebug
+   ./gradlew :app:testDebugUnitTest
    ```
-5. Instale a aplicação no(s) dispositivo(s).
+5. Instale a aplicação no(s) dispositivo(s) — ou descarregue o APK pronto diretamente na secção **Releases** do GitHub (gerado automaticamente por tag `v*` via `.github/workflows/release.yml`).
+   - *(Para assinar Releases com chave própria em produção, configure os secrets `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD` e `KEY_PASSWORD` no repositório.)*
 
 ---
 

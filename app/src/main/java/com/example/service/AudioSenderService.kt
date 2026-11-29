@@ -28,6 +28,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.AudioConstants
+import com.example.audio.AudioPcmUtils
 import com.example.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,6 @@ import kotlinx.coroutines.launch
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.nio.ByteBuffer
 import kotlin.math.sin
 
 enum class AudioSourceType {
@@ -456,22 +456,11 @@ class AudioSenderService : Service() {
                         // Leitura bloqueante para garantir blocos completos e estáveis de 20ms do microfone
                         val readResult = record.read(monoReadBuffer, 0, monoReadBuffer.size, AudioRecord.READ_BLOCKING)
                         if (readResult > 0) {
-                            var monoIdx = 0
-                            var stereoIdx = 0
-                            while (monoIdx < readResult - 1 && stereoIdx < payloadBuffer.size - 3) {
-                                val b1 = monoReadBuffer[monoIdx]
-                                val b2 = monoReadBuffer[monoIdx + 1]
-
-                                // Converte Mono para Estéreo mantendo compatibilidade com o Receptor
-                                payloadBuffer[stereoIdx] = b1
-                                payloadBuffer[stereoIdx + 1] = b2
-                                payloadBuffer[stereoIdx + 2] = b1
-                                payloadBuffer[stereoIdx + 3] = b2
-
-                                monoIdx += 2
-                                stereoIdx += 4
-                            }
-                            bytesRead = stereoIdx
+                            bytesRead = AudioPcmUtils.convertMonoToStereoPcm16(
+                                monoData = monoReadBuffer,
+                                readBytes = readResult,
+                                stereoOut = payloadBuffer
+                            )
                         } else if (readResult < 0) {
                             Log.e(TAG, "Erro na leitura do AudioRecord (Mono): $readResult")
                             _errorMessage.value = "Falha na captura do microfone (código $readResult)."
@@ -492,11 +481,10 @@ class AudioSenderService : Service() {
                         if (_isMuted.value) {
                             payloadBuffer.fill(0, 0, bytesRead)
                         }
-                        calculateAudioPeak(payloadBuffer, bytesRead)
+                        _audioPeakLevel.value = AudioPcmUtils.calculatePeakAmplitude(payloadBuffer, bytesRead)
 
                         val timestampMs = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
-                        ByteBuffer.wrap(packetBuffer, 0, 4).putInt(sequenceNumber++)
-                        ByteBuffer.wrap(packetBuffer, 4, 4).putInt(timestampMs)
+                        AudioPcmUtils.encodePacketHeader(sequenceNumber++, timestampMs, packetBuffer)
 
                         System.arraycopy(payloadBuffer, 0, packetBuffer, AudioConstants.HEADER_SIZE_BYTES, bytesRead)
 
@@ -524,20 +512,6 @@ class AudioSenderService : Service() {
                 cleanupResources()
             }
         }
-    }
-
-    private fun calculateAudioPeak(buffer: ByteArray, readSize: Int) {
-        var maxAmplitude = 0
-        var i = 0
-        while (i < readSize - 1) {
-            val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
-            val absSample = Math.abs(sample.toShort().toInt())
-            if (absSample > maxAmplitude) {
-                maxAmplitude = absSample
-            }
-            i += 2
-        }
-        _audioPeakLevel.value = (maxAmplitude / 32768f).coerceIn(0f, 1f)
     }
 
     private fun stopTransmission() {

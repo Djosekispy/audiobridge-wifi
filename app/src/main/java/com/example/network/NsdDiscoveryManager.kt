@@ -67,6 +67,42 @@ class NsdDiscoveryManager(context: Context) {
         private const val BEACON_PREFIX_PC = "AUDIOBRIDGE_PC|"
         private const val BEACON_PREFIX_PC_MIC = "AUDIOBRIDGE_PC_MIC|"
         private const val TAG = "NsdDiscoveryManager"
+
+        /**
+         * Faz o parsing de mensagens UDP de beacon enviadas pelos scripts do computador.
+         * Formatos suportados: "AUDIOBRIDGE_PC|<nome>|<porta>" e "AUDIOBRIDGE_PC_MIC|<nome>|<porta>".
+         */
+        fun parseBeaconMessage(message: String, senderIp: String): DiscoveredChannel? {
+            val cleanIp = senderIp.trim()
+            if (cleanIp.isBlank() || cleanIp.startsWith("127.")) return null
+            val msg = message.trim()
+
+            return when {
+                msg.startsWith(BEACON_PREFIX_PC) -> {
+                    val parts = msg.removePrefix(BEACON_PREFIX_PC).split("|")
+                    val pcName = parts.getOrNull(0)?.trim()?.ifBlank { "Computador" } ?: "Computador"
+                    val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+                    DiscoveredChannel(
+                        name = pcName,
+                        ip = cleanIp,
+                        port = port,
+                        source = ChannelSource.PC
+                    )
+                }
+                msg.startsWith(BEACON_PREFIX_PC_MIC) -> {
+                    val parts = msg.removePrefix(BEACON_PREFIX_PC_MIC).split("|")
+                    val pcName = parts.getOrNull(0)?.trim()?.ifBlank { "Computador" } ?: "Computador"
+                    val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+                    DiscoveredChannel(
+                        name = pcName,
+                        ip = cleanIp,
+                        port = port,
+                        source = ChannelSource.PC_MIC
+                    )
+                }
+                else -> null
+            }
+        }
     }
 
     /**
@@ -237,37 +273,10 @@ class NsdDiscoveryManager(context: Context) {
                 while (_isDiscovering.value) {
                     try {
                         socket.receive(packet)
-                        val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
+                        val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
                         val senderIp = packet.address?.hostAddress ?: ""
-                        if (senderIp.isNotBlank() && !senderIp.startsWith("127.")) {
-                            when {
-                                msg.startsWith(BEACON_PREFIX_PC) -> {
-                                    val parts = msg.removePrefix(BEACON_PREFIX_PC).split("|")
-                                    val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
-                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
-                                    addOrUpdateChannel(
-                                        DiscoveredChannel(
-                                            name = pcName,
-                                            ip = senderIp,
-                                            port = port,
-                                            source = ChannelSource.PC
-                                        )
-                                    )
-                                }
-                                msg.startsWith(BEACON_PREFIX_PC_MIC) -> {
-                                    val parts = msg.removePrefix(BEACON_PREFIX_PC_MIC).split("|")
-                                    val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
-                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
-                                    addOrUpdateChannel(
-                                        DiscoveredChannel(
-                                            name = pcName,
-                                            ip = senderIp,
-                                            port = port,
-                                            source = ChannelSource.PC_MIC
-                                        )
-                                    )
-                                }
-                            }
+                        parseBeaconMessage(msg, senderIp)?.let { channel ->
+                            addOrUpdateChannel(channel)
                         }
                     } catch (_: SocketTimeoutException) {
                         // Verifica periodicamente se a descoberta continua ativa

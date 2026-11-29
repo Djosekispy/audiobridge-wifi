@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.audio.AudioConstants
+import com.example.audio.AudioPcmUtils
 import com.example.audio.JitterBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -488,17 +489,19 @@ class AudioReceiverService : Service() {
                     datagramSocket?.receive(packet)
                     val len = packet.length
                     if (len >= AudioConstants.HEADER_SIZE_BYTES) {
-                        val seq = ByteBuffer.wrap(buffer, 0, 4).int
-                        val timestampMs = ByteBuffer.wrap(buffer, 4, 4).int
-                        val payloadSize = len - AudioConstants.HEADER_SIZE_BYTES
-                        val payload = ByteArray(payloadSize)
-                        System.arraycopy(buffer, AudioConstants.HEADER_SIZE_BYTES, payload, 0, payloadSize)
+                        val header = AudioPcmUtils.decodePacketHeader(buffer)
+                        if (header != null) {
+                            val (seq, timestampMs) = header
+                            val payloadSize = len - AudioConstants.HEADER_SIZE_BYTES
+                            val payload = ByteArray(payloadSize)
+                            System.arraycopy(buffer, AudioConstants.HEADER_SIZE_BYTES, payload, 0, payloadSize)
 
-                        jitterBuffer.offer(seq, timestampMs, payload)
+                            jitterBuffer.offer(seq, timestampMs, payload)
 
-                        _latencyMs.value = jitterBuffer.currentLatencyMs.get()
-                        _totalReceivedCount.value = jitterBuffer.totalReceivedCount.get()
-                        _packetLossCount.value = jitterBuffer.totalLostCount.get()
+                            _latencyMs.value = jitterBuffer.currentLatencyMs.get()
+                            _totalReceivedCount.value = jitterBuffer.totalReceivedCount.get()
+                            _packetLossCount.value = jitterBuffer.totalLostCount.get()
+                        }
                     }
                 } catch (_: SocketTimeoutException) {
                     // Timeout normal quando não há pacotes a chegar
@@ -598,7 +601,7 @@ class AudioReceiverService : Service() {
 
             if (bytesRead > 0) {
                 val totalBytes = leftoverBytes + bytesRead
-                val alignedBytes = totalBytes - (totalBytes % AudioConstants.FRAME_SIZE_BYTES)
+                val alignedBytes = AudioPcmUtils.alignPcmBufferLength(totalBytes)
 
                 if (alignedBytes > 0) {
                     track.write(readBuffer, 0, alignedBytes, AudioTrack.WRITE_BLOCKING)

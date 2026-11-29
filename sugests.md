@@ -49,11 +49,11 @@ Este documento reúne ideias e melhorias planeadas para o **AudioBridge**. Se qu
 
 - [ ] **PIN opcional ou confirmação de ligação**
   - Em redes Wi-Fi públicas ou partilhadas, pedir confirmação ou PIN antes de aceitar uma transmissão recebida de outro dispositivo.
-- [ ] **Workflow de CI no GitHub Actions**
+- [x] **Workflow de CI no GitHub Actions**
   - Configurar compilação automática do projecto (`assembleDebug`) e execução dos testes unitários a cada *Pull Request*.
-- [ ] **Testes unitários adicionais**
+- [x] **Testes unitários adicionais**
   - Expandir a cobertura de testes para o `JitterBuffer`, conversão/alinhamento de áudio PCM e gestão de ligações de rede.
-- [ ] **Publicação de APK nas Releases do GitHub**
+- [x] **Publicação de APK nas Releases do GitHub**
   - Automatizar a geração do APK de lançamento na secção *Releases* para utilizadores que queiram testar directamente sem compilar no Android Studio.
 
 ---
