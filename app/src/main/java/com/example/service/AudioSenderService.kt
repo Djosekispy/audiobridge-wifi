@@ -25,6 +25,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.audio.AudioConstants
+import com.example.utils.NetworkUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -336,11 +337,19 @@ class AudioSenderService : Service() {
                     return@launch
                 }
 
+                val targetIps = NetworkUtils.parseIpList(targetIp)
+                if (targetIps.isEmpty()) {
+                    _errorMessage.value = "Endereço IP inválido."
+                    stopSelf()
+                    return@launch
+                }
+
                 val socket = DatagramSocket().apply {
                     sendBufferSize = 1024 * 1024
+                    broadcast = true
                 }
                 datagramSocket = socket
-                val targetAddress = InetAddress.getByName(targetIp)
+                val targetAddresses = targetIps.map { InetAddress.getByName(it) }
 
                 record.startRecording()
                 if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -425,14 +434,15 @@ class AudioSenderService : Service() {
                         System.arraycopy(payloadBuffer, 0, packetBuffer, AudioConstants.HEADER_SIZE_BYTES, bytesRead)
 
                         val packetLength = AudioConstants.HEADER_SIZE_BYTES + bytesRead
-                        val datagramPacket = DatagramPacket(
-                            packetBuffer,
-                            packetLength,
-                            targetAddress,
-                            targetPort
-                        )
-
-                        socket.send(datagramPacket)
+                        for (address in targetAddresses) {
+                            val datagramPacket = DatagramPacket(
+                                packetBuffer,
+                                packetLength,
+                                address,
+                                targetPort
+                            )
+                            socket.send(datagramPacket)
+                        }
                         totalSent++
                         _packetsSentCount.value = totalSent
                     }

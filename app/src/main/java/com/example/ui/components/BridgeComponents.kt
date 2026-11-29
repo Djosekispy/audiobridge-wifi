@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -182,6 +183,8 @@ fun IpAddressField(
     testTag: String,
     context: Context,
     onIpChange: (String) -> Unit,
+    onBroadcastClick: (() -> Unit)? = null,
+    keyboardType: KeyboardType = KeyboardType.Number,
     modifier: Modifier = Modifier
 ) {
     val hasError = ip.isNotEmpty() && !isValidIp
@@ -220,28 +223,49 @@ fun IpAddressField(
                     fontWeight = FontWeight.Medium,
                     color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 ),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                 singleLine = true,
                 trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clipData = clipboard.primaryClip
-                            if (clipData != null && clipData.itemCount > 0) {
-                                val pasted = clipData.getItemAt(0).text.toString().trim()
-                                onIpChange(pasted)
-                                Toast.makeText(context, "IP colado", Toast.LENGTH_SHORT).show()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onBroadcastClick != null) {
+                            IconButton(
+                                onClick = {
+                                    onBroadcastClick()
+                                    Toast.makeText(context, "Modo Broadcast (todos na rede)", Toast.LENGTH_SHORT).show()
+                                },
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("broadcast_ip_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CellTower,
+                                    contentDescription = "Enviar para todos na rede Wi-Fi",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                        },
-                        enabled = enabled,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = "Colar IP",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        }
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clipData = clipboard.primaryClip
+                                if (clipData != null && clipData.itemCount > 0) {
+                                    val pasted = clipData.getItemAt(0).text.toString().trim()
+                                    onIpChange(pasted)
+                                    Toast.makeText(context, "IP colado", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = enabled,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "Colar IP",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 },
                 colors = TextFieldDefaults.colors(

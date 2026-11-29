@@ -144,16 +144,40 @@ class AudioBridgeViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectDiscoveredChannel(channel: DiscoveredChannel) {
-        if (channel.source == ChannelSource.PC) {
-            setPcIp(channel.ip)
-            pcPort = channel.port
-            setReceiverSourceType(ReceiverSourceType.COMPUTER)
-            selectMode(AppMode.RECEIVER)
-        } else {
-            setTargetPort(channel.port.toString())
-            setTargetIp(channel.ip)
-            selectMode(AppMode.SENDER)
+        when (channel.source) {
+            ChannelSource.PC -> {
+                setPcIp(channel.ip)
+                pcPort = channel.port
+                setReceiverSourceType(ReceiverSourceType.COMPUTER)
+                selectMode(AppMode.RECEIVER)
+            }
+            ChannelSource.PC_MIC -> {
+                setTargetPort(channel.port.toString())
+                setTargetIp(channel.ip)
+                setAudioSourceType(AudioSourceType.MICROPHONE)
+                selectMode(AppMode.SENDER)
+            }
+            ChannelSource.PHONE -> {
+                setTargetPort(channel.port.toString())
+                setTargetIp(channel.ip)
+                selectMode(AppMode.SENDER)
+            }
         }
+    }
+
+    fun addTargetIp(ip: String) {
+        val cleanIp = ip.trim()
+        if (!NetworkUtils.isValidIpAddress(cleanIp)) return
+        val currentList = NetworkUtils.parseIpList(_targetIp.value).toMutableList()
+        if (!currentList.contains(cleanIp)) {
+            currentList.add(cleanIp)
+        }
+        setTargetIp(currentList.joinToString(", "))
+    }
+
+    fun setBroadcastTarget() {
+        val broadcastIp = NetworkUtils.getBroadcastIpAddress(getApplication())
+        setTargetIp(broadcastIp)
     }
 
     fun startChannelDiscovery() {

@@ -171,9 +171,9 @@ def iniciar_push_tcp(target_ip: str, port: int, manager: ClienteManager, stop_ev
                     pass
 
 
-def iniciar_beacon_descoberta(nome_pc: str, port: int, stop_event: threading.Event) -> None:
+def iniciar_beacon_descoberta(nome_pc: str, port: int, stop_event: threading.Event, prefix: str = "AUDIOBRIDGE_PC") -> None:
     """Envia pacotes UDP broadcast na porta 5001 por todas as interfaces para aparecer na aba Canais."""
-    mensagem = f"AUDIOBRIDGE_PC|{nome_pc}|{port}".encode("utf-8")
+    mensagem = f"{prefix}|{nome_pc}|{port}".encode("utf-8")
 
     while not stop_event.is_set():
         ips = obter_ips_locais()
@@ -363,24 +363,109 @@ def tentar_captura_sounddevice(
     return True
 
 
+def iniciar_recepcao_microfone(port: int, nome_pc: str, stop_event: threading.Event) -> None:
+    """Recebe áudio do microfone do telemóvel via UDP porta 5000 e reproduz no PC."""
+    threading.Thread(
+        target=iniciar_beacon_descoberta,
+        args=(nome_pc, port, stop_event, "AUDIOBRIDGE_PC_MIC"),
+        daemon=True,
+    ).start()
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("0.0.0.0", port))
+    sock.settimeout(1.0)
+
+    try:
+        import sounddevice as sd
+        import numpy as np
+        stream = sd.OutputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="int16", blocksize=BLOCK_FRAMES)
+        stream.start()
+        print(f"[✓] Microfone sem fios activo (sounddevice) na porta UDP {port}")
+        try:
+            while not stop_event.is_set():
+                try:
+                    data, _ = sock.recvfrom(8192)
+                    if len(data) > 8:
+                        pcm = data[8:]
+                        aligned = len(pcm) - (len(pcm) % 4)
+                        if aligned > 0:
+                            arr = np.frombuffer(pcm[:aligned], dtype="<i2").reshape(-1, CHANNELS)
+                            stream.write(arr)
+                except socket.timeout:
+                    continue
+        finally:
+            stream.stop()
+            stream.close()
+    except ImportError:
+        try:
+            import pyaudiowpatch as pyaudio
+        except ImportError:
+            try:
+                import pyaudio
+            except ImportError:
+                print("[!] Instale 'sounddevice numpy' ou 'pyaudiowpatch' para reproduzir o microfone no PC.")
+                sock.close()
+                return
+
+        p = pyaudio.PyAudio()
+        stream = p.open(format=pyaudio.paInt16, channels=CHANNELS, rate=SAMPLE_RATE, output=True, frames_per_buffer=BLOCK_FRAMES)
+        print(f"[✓] Microfone sem fios activo (PyAudio) na porta UDP {port}")
+        try:
+            while not stop_event.is_set():
+                try:
+                    data, _ = sock.recvfrom(8192)
+                    if len(data) > 8:
+                        pcm = data[8:]
+                        aligned = len(pcm) - (len(pcm) % 4)
+                        if aligned > 0:
+                            stream.write(pcm[:aligned])
+                except socket.timeout:
+                    continue
+        finally:
+            stream.stop_stream()
+            stream.close()
+            p.terminate()
+    finally:
+        sock.close()
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AudioBridge PC — Transmitir áudio do PC para Android")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Porta TCP (padrão: 5000)")
+    parser = argparse.ArgumentParser(description="AudioBridge PC — Transmitir ou receber áudio entre PC e Android")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Porta TCP/UDP (padrão: 5000)")
     parser.add_argument("--name", type=str, default=platform.node() or "Computador", help="Nome visível na aba Canais")
-    parser.add_argument("--connect", type=str, default=None, help="IP do telemóvel (envia directamente e evita Firewall do PC)")
+    parser.add_argument("--connect", type=str, default=None, help="IP(s) do(s) telemóvel(is) separados por vírgula")
+    parser.add_argument("--mic", action="store_true", help="Receber áudio do microfone do telemóvel no PC")
     parser.add_argument("--device", type=int, default=None, help="Índice do dispositivo de entrada para sounddevice")
     parser.add_argument("--test-tone", action="store_true", help="Emitir tom de teste de 440 Hz em vez do áudio do sistema")
     args = parser.parse_args()
 
     manager = ClienteManager()
     stop_event = threading.Event()
+    ips = obter_ips_locais()
+
+    if args.mic:
+        print("=" * 62)
+        print(f"  AudioBridge PC (Microfone sem fios) — '{args.name}'")
+        print(f"  IP(s) do PC: {', '.join(ips)} | Porta UDP: {args.port}")
+        print(f"  No telemóvel: seleccione '{args.name}' em Canais e prima Emitir")
+        print("=" * 62)
+        try:
+            iniciar_recepcao_microfone(args.port, args.name, stop_event)
+        except KeyboardInterrupt:
+            print("\n[i] A encerrar...")
+        finally:
+            stop_event.set()
+        return
 
     if args.connect:
-        threading.Thread(
-            target=iniciar_push_tcp,
-            args=(args.connect.strip(), args.port, manager, stop_event),
-            daemon=True,
-        ).start()
+        targets = [ip.strip() for ip in args.connect.split(",") if ip.strip()]
+        for target in targets:
+            threading.Thread(
+                target=iniciar_push_tcp,
+                args=(target, args.port, manager, stop_event),
+                daemon=True,
+            ).start()
     else:
         threading.Thread(
             target=iniciar_servidor_tcp,
@@ -394,12 +479,11 @@ def main() -> None:
             daemon=True,
         ).start()
 
-    ips = obter_ips_locais()
     print("=" * 62)
     print(f"  AudioBridge PC activo — '{args.name}'")
     if args.connect:
-        print(f"  Modo Directo -> a enviar para {args.connect}:{args.port}")
-        print("  No telemóvel: Receptor > Telemóvel > premir Ouvir")
+        print(f"  Modo Directo -> a enviar para {args.connect} (porta {args.port})")
+        print("  No(s) telemóvel(is): Receptor > Telemóvel > premir Ouvir")
     else:
         print(f"  Wi-Fi  : Receptor > Computador | IP(s): {', '.join(ips)}")
         print(f"  Cabo USB: adb forward tcp:{args.port} tcp:{args.port} (IP 127.0.0.1)")

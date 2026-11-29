@@ -21,7 +21,8 @@ import java.net.SocketTimeoutException
 
 enum class ChannelSource {
     PHONE,
-    PC
+    PC,
+    PC_MIC
 }
 
 data class DiscoveredChannel(
@@ -63,7 +64,8 @@ class NsdDiscoveryManager(context: Context) {
     companion object {
         const val SERVICE_TYPE_PHONE = "_audiobridge._udp."
         const val SERVICE_TYPE_PC = "_audiobridge-pc._tcp."
-        private const val BEACON_PREFIX = "AUDIOBRIDGE_PC|"
+        private const val BEACON_PREFIX_PC = "AUDIOBRIDGE_PC|"
+        private const val BEACON_PREFIX_PC_MIC = "AUDIOBRIDGE_PC_MIC|"
         private const val TAG = "NsdDiscoveryManager"
     }
 
@@ -236,21 +238,35 @@ class NsdDiscoveryManager(context: Context) {
                     try {
                         socket.receive(packet)
                         val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
-                        if (msg.startsWith(BEACON_PREFIX)) {
-                            val parts = msg.removePrefix(BEACON_PREFIX).split("|")
-                            val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
-                            val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
-                            val senderIp = packet.address?.hostAddress ?: ""
-
-                            if (senderIp.isNotBlank() && !senderIp.startsWith("127.")) {
-                                addOrUpdateChannel(
-                                    DiscoveredChannel(
-                                        name = pcName,
-                                        ip = senderIp,
-                                        port = port,
-                                        source = ChannelSource.PC
+                        val senderIp = packet.address?.hostAddress ?: ""
+                        if (senderIp.isNotBlank() && !senderIp.startsWith("127.")) {
+                            when {
+                                msg.startsWith(BEACON_PREFIX_PC) -> {
+                                    val parts = msg.removePrefix(BEACON_PREFIX_PC).split("|")
+                                    val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
+                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+                                    addOrUpdateChannel(
+                                        DiscoveredChannel(
+                                            name = pcName,
+                                            ip = senderIp,
+                                            port = port,
+                                            source = ChannelSource.PC
+                                        )
                                     )
-                                )
+                                }
+                                msg.startsWith(BEACON_PREFIX_PC_MIC) -> {
+                                    val parts = msg.removePrefix(BEACON_PREFIX_PC_MIC).split("|")
+                                    val pcName = parts.getOrNull(0)?.ifBlank { "Computador" } ?: "Computador"
+                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: AudioConstants.DEFAULT_PORT
+                                    addOrUpdateChannel(
+                                        DiscoveredChannel(
+                                            name = pcName,
+                                            ip = senderIp,
+                                            port = port,
+                                            source = ChannelSource.PC_MIC
+                                        )
+                                    )
+                                }
                             }
                         }
                     } catch (_: SocketTimeoutException) {

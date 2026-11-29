@@ -25,8 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.network.ChannelSource
 import com.example.network.DiscoveredChannel
 import com.example.ui.theme.JetBrainsMono
+import com.example.utils.NetworkUtils
 
 @Composable
 fun ChannelsScreen(
@@ -55,9 +58,12 @@ fun ChannelsScreen(
     selectedIp: String,
     selectedPcIp: String = "",
     onSelectChannel: (DiscoveredChannel) -> Unit,
+    onAddTargetChannel: ((String) -> Unit)? = null,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedTargetIps = NetworkUtils.parseIpList(selectedIp)
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
 
@@ -157,12 +163,17 @@ fun ChannelsScreen(
                                 val isSelected = if (channel.source == ChannelSource.PC) {
                                     selectedPcIp == channel.ip
                                 } else {
-                                    selectedIp == channel.ip
+                                    selectedTargetIps.contains(channel.ip)
                                 }
+                                val canAddMulti = channel.source != ChannelSource.PC &&
+                                    selectedTargetIps.isNotEmpty() &&
+                                    !selectedTargetIps.contains(channel.ip)
                                 ChannelListItem(
                                     channel = channel,
                                     isSelected = isSelected,
-                                    onSelectChannel = onSelectChannel
+                                    canAddMulti = canAddMulti,
+                                    onSelectChannel = onSelectChannel,
+                                    onAddTargetChannel = onAddTargetChannel
                                 )
                             }
                         }
@@ -176,12 +187,17 @@ fun ChannelsScreen(
                                 val isSelected = if (channel.source == ChannelSource.PC) {
                                     selectedPcIp == channel.ip
                                 } else {
-                                    selectedIp == channel.ip
+                                    selectedTargetIps.contains(channel.ip)
                                 }
+                                val canAddMulti = channel.source != ChannelSource.PC &&
+                                    selectedTargetIps.isNotEmpty() &&
+                                    !selectedTargetIps.contains(channel.ip)
                                 ChannelListItem(
                                     channel = channel,
                                     isSelected = isSelected,
-                                    onSelectChannel = onSelectChannel
+                                    canAddMulti = canAddMulti,
+                                    onSelectChannel = onSelectChannel,
+                                    onAddTargetChannel = onAddTargetChannel
                                 )
                             }
                         }
@@ -196,10 +212,23 @@ fun ChannelsScreen(
 private fun ChannelListItem(
     channel: DiscoveredChannel,
     isSelected: Boolean,
-    onSelectChannel: (DiscoveredChannel) -> Unit
+    canAddMulti: Boolean,
+    onSelectChannel: (DiscoveredChannel) -> Unit,
+    onAddTargetChannel: ((String) -> Unit)?
 ) {
-    val isPc = channel.source == ChannelSource.PC
-    val sourceLabel = if (isPc) "Computador" else "Telemóvel"
+    val sourceLabel = when (channel.source) {
+        ChannelSource.PC -> "Computador"
+        ChannelSource.PC_MIC -> "Microfone no PC"
+        ChannelSource.PHONE -> "Telemóvel"
+    }
+
+    val icon = when (channel.source) {
+        ChannelSource.PC -> Icons.Rounded.Computer
+        ChannelSource.PC_MIC -> Icons.Rounded.Mic
+        ChannelSource.PHONE -> Icons.Rounded.Smartphone
+    }
+
+    val isPcStyle = channel.source == ChannelSource.PC || channel.source == ChannelSource.PC_MIC
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -227,7 +256,7 @@ private fun ChannelListItem(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (isPc) {
+                color = if (isPcStyle) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.secondaryContainer
@@ -236,9 +265,9 @@ private fun ChannelListItem(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (isPc) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
+                        imageVector = icon,
                         contentDescription = sourceLabel,
-                        tint = if (isPc) {
+                        tint = if (isPcStyle) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSecondaryContainer
@@ -263,6 +292,19 @@ private fun ChannelListItem(
                     fontFamily = JetBrainsMono,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (canAddMulti && onAddTargetChannel != null) {
+                IconButton(
+                    onClick = { onAddTargetChannel(channel.ip) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Adicionar receptor simultâneo",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Icon(

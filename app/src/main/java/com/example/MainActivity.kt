@@ -248,6 +248,7 @@ fun AudioBridgeApp(
                         errorMessage = senderError,
                         audioSourceType = audioSourceType,
                         onIpChange = viewModel::setTargetIp,
+                        onBroadcastClick = viewModel::setBroadcastTarget,
                         onAudioSourceChange = viewModel::setAudioSourceType,
                         onStartClick = onRequestStartSender,
                         onStopClick = onRequestStopSender
@@ -282,6 +283,7 @@ fun AudioBridgeApp(
                         selectedIp = targetIp,
                         selectedPcIp = pcIp,
                         onSelectChannel = viewModel::selectDiscoveredChannel,
+                        onAddTargetChannel = viewModel::addTargetIp,
                         onRefresh = viewModel::startChannelDiscovery
                     )
                 }

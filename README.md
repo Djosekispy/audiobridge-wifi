@@ -14,14 +14,20 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 - **Selecção de Fonte de Áudio**:
   - **No Emissor**: **Áudio do Sistema** (`AudioPlaybackCaptureConfiguration`) ou **Microfone** em tempo real (`AudioRecord`).
   - **No Receptor**: **Telemóvel** (escuta na rede local) ou **Computador** (liga-se ao IP do PC por TCP de baixa latência).
+- **Múltiplos Receptores em Simultâneo (Multi-Destino & Broadcast)**:
+  - **PC → Vários Telemóveis**: O servidor do computador transmite para múltiplos telemóveis ligados ao mesmo tempo (via descoberta automática ou lista de IPs separados por vírgula).
+  - **Telemóvel → Vários Telemóveis**: No modo *Emissor*, pode tocar no ícone de antena (**Broadcast** da sub-rede), introduzir IPs separados por vírgula (`192.168.1.20, 192.168.1.21`), ou usar o botão **`+`** na aba **Canais** para adicionar vários receptores.
+- **Telemóvel como Microfone Sem Fios para o PC**:
+  - No Linux (`--mic`), cria automaticamente uma fonte de microfone virtual nativa (`AudioBridge_Microfone`) via PulseAudio/PipeWire.
+  - No Windows (através do menu do Tray Icon), encaminha o microfone do telemóvel para a saída seleccionada ou cabo virtual (ex.: VB-Cable).
 - **Descoberta Automática de Canais (mDNS / NSD e Beacon UDP)**:
   - **Modo Público**: O receptor anuncia a sua presença na rede Wi-Fi local via `NsdManager` com um nome de canal personalizável (ex: *"Coluna da Sala"*).
   - **Modo Privado**: O receptor fica oculto na rede e aceita apenas ligações através de IP direto.
-  - **Aba de Canais**: Lista tanto telemóveis receptores como computadores a emitir áudio na mesma rede para ligação com 1 toque.
+  - **Aba de Canais**: Lista telemóveis receptores e computadores (modo *Som do PC* ou *Microfone no PC*) na mesma rede para ligação com 1 toque.
 - **Desempenho & Baixa Latência**:
   - Algoritmo de **Jitter Buffer** para reordenação de pacotes UDP e streaming TCP alinhado por frame estéreo para ligações ao computador.
   - Reprodução nativa via `AudioTrack` em modo `PERFORMANCE_MODE_LOW_LATENCY`.
-  - Serviços de Foreground persistentes com `WakeLock` e `WifiLock` para continuar a funcionar com o ecrã desligado.
+  - Serviços de Foreground persistentes com `WakeLock` e `WifiLock` (e `MulticastLock` para Broadcast) para continuar a funcionar com o ecrã desligado.
 - **Interface Responsiva e Minimalista**:
   - Construída com **Material 3** e adaptável a telemóveis, dobráveis e tablets (layout automático de 2 colunas em ecrãs largos via `BoxWithConstraints`).
 
@@ -29,14 +35,14 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 
 ## 🛠️ Arquitectura Técnica
 
-- **Linguagem**: Kotlin (Android) + Python (Companion PC)
+- **Linguagem**: Kotlin (Android) + PowerShell/WinForms (Windows) + Shell/PulseAudio (Linux) + Python (Alternativa multiplataforma)
 - **Interface**: Jetpack Compose (Material 3)
 - **SDK Mínimo**: API 29 (Android 10)
 - **SDK Alvo**: API 34+
 - **Formato de Áudio**: PCM 16-bit, 44100 Hz, Estéreo
 - **Protocolo de Rede**:
-  - **Telemóvel → Telemóvel**: UDP DatagramSocket (porta `5000`) com cabeçalho de 8 bytes + payload de 3528 bytes (~20 ms).
-  - **Computador → Telemóvel**: TCP Stream PCM bruto (porta `5000`, `TCP_NODELAY`) + Beacon UDP de descoberta (porta `5001`).
+  - **Telemóvel → Telemóvel / Microfone → PC**: UDP DatagramSocket (porta `5000`) com cabeçalho de 8 bytes + payload de 3528 bytes (~20 ms).
+  - **Computador → Telemóveis**: TCP Stream PCM bruto multi-cliente (porta `5000`, `TCP_NODELAY`) + Beacon UDP de descoberta (porta `5001`).
 
 ---
 
@@ -45,7 +51,10 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 1. Dispositivo(s) com **Android 10 (API 29)** ou superior.
 2. Dispositivos ligados à **mesma rede Wi-Fi**, **Hotspot Wi-Fi**, ou **cabo USB** (para ligação ao computador via `adb`).
 3. Permissão de gravação de áudio (`RECORD_AUDIO`) e captura de ecrã (`MediaProjection`) no Emissor.
-4. *(Opcional — para PC)* Python 3.9+ com `pyaudiowpatch` (Windows) ou `soundcard` / `sounddevice` (Linux/macOS) e `numpy`.
+4. **No PC**:
+   - **Windows**: Zero instalações (PowerShell + WinForms + WASAPI nativos do Windows 10/11).
+   - **Linux**: Zero pacotes Python externos (`parec`, `pacat`, `pactl` e Python 3 da distribuição).
+   - *(Opcional)* Python 3.9+ com `pyaudiowpatch` / `soundcard` e `numpy` para `pc/audiobridge_pc.py`.
 
 ---
 
@@ -67,15 +76,30 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 
 ## 📖 Instruções de Utilização
 
-### Ouvir Áudio do Computador no Telemóvel (PC → Telemóvel)
-1. **No Windows (Zero Instalações — recomendado)**:
-   - Faça duplo clique em **`pc/Iniciar_AudioBridge_PC.bat`** (usa apenas PowerShell e WASAPI nativos do Windows 10/11, sem instalar Python nem drivers).
-   - Prima **ENTER** para modo automático (o PC aparece na aba **Canais** e aceita ligações em **Receptor → Computador**), **ou** escreva o IP mostrado no ecrã do telemóvel em **Receptor → Telemóvel** para ligar directamente sem precisar de permissões na Firewall.
-2. **Em Linux / macOS (ou alternativa em Python)**:
-   - Instale as dependências (`pip install soundcard numpy`) e execute `python pc/audiobridge_pc.py` (ou `--connect <IP_DO_TELEMOVEL>`).
+### Ouvir Áudio do Computador no Telemóvel (PC → 1 ou vários Telemóveis)
+1. **No Windows (Tray Icon — zero instalações)**:
+   - Faça duplo clique em **`pc/Iniciar_AudioBridge_PC.bat`**.
+   - Aparece um ícone discreto na **área de notificação do Windows** (barra de tarefas) com controlo de *Iniciar/Parar*, cópia rápida do IP, troca de modo e envio directo para múltiplos IPs (`192.168.1.20, 192.168.1.21`).
+   - Em um ou mais telemóveis, abra **Canais** e toque no seu PC (ou use **Receptor → Computador** com o IP do PC).
+   - *(Para abrir em consola em vez de ícone na barra de tarefas, execute `powershell -ExecutionPolicy Bypass -File pc/AudioBridgeWin.ps1 -NoTray`.)*
+2. **Em Linux (Script nativo sem dependências)**:
+   - Torne executável uma vez (`chmod +x pc/audiobridge_linux.sh`) e execute:
+     ```bash
+     ./pc/audiobridge_linux.sh
+     ```
+   - Para enviar directamente para vários telemóveis: `./pc/audiobridge_linux.sh --connect 192.168.1.20,192.168.1.21`.
 3. **Via Cabo USB (latência mínima)**:
    - Execute no PC: `adb forward tcp:5000 tcp:5000`
    - Na app, vá a **Receptor** → **Computador**, introduza `127.0.0.1` e prima **Ouvir**.
+
+### Usar o Telemóvel como Microfone Sem Fios no PC (Telemóvel → PC)
+1. **No Windows**: Clique no ícone do AudioBridge na barra de tarefas → **Modo** → **Telemóvel -> PC (Microfone)** (pode escolher a saída de áudio ou um cabo virtual como *VB-Cable* no submenu *Saída de áudio*).
+2. **No Linux**: Execute `./pc/audiobridge_linux.sh --mic` (cria automaticamente o microfone virtual **`AudioBridge_Microfone`** para Zoom, Discord, OBS, etc.).
+3. **No Android**: Abra a aba **Canais** e toque no canal **Microfone no PC** do seu computador (ou vá a **Emissor → Microfone**, insira o IP do PC) e prima **Emitir**.
+
+### Transmitir Telemóvel → Vários Telemóveis em Simultâneo
+1. **Via Broadcast na sub-rede**: No **Emissor**, toque no ícone de antena ao lado do campo **IP do receptor** para preencher automaticamente o endereço de Broadcast da rede Wi-Fi (ex: `192.168.1.255`) e prima **Emitir**. Todos os receptores na aba **Receptor → Telemóvel** com *Ouvir* activo receberão o áudio em simultâneo.
+2. **Via lista de IPs ou aba Canais**: Introduza vários IPs separados por vírgula (`192.168.1.20, 192.168.1.21`) ou toque em **`+`** nos canais da aba **Canais** para adicionar mais receptores.
 
 ### Conectar Telemóvel para Telemóvel por Descoberta Automática
 1. **No Telemóvel B (Receptor)**:

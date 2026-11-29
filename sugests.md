@@ -21,13 +21,13 @@ Este documento reúne ideias e melhorias planeadas para o **AudioBridge**. Se qu
 
 ## 2. Computador (PC) e Multiplataforma
 
-- [ ] **Múltiplos receptores em simultâneo (Broadcast / Multicast)**
+- [x] **Múltiplos receptores em simultâneo (Broadcast / Multicast)**
   - Permitir que o PC ou um telemóvel emissor envie o mesmo áudio para **2 ou mais telemóveis ao mesmo tempo**.
-- [ ] **Ícone discreto na barra de tarefas no Windows (Tray Icon)**
+- [x] **Ícone discreto na barra de tarefas no Windows (Tray Icon)**
   - Criar uma interface minimalista na área de notificação do Windows (usando PowerShell/WinForms nativo, mantendo zero instalações) com controlo de *Ligar/Desligar* e exibição rápida do IP.
-- [ ] **Telemóvel como Microfone para o PC**
+- [x] **Telemóvel como Microfone para o PC**
   - Permitir usar o modo *Emissor (Microfone)* do Android como microfone sem fios reconhecido pelo computador.
-- [ ] **Script nativo sem dependências para Linux**
+- [x] **Script nativo sem dependências para Linux**
   - Adicionar um atalho `.sh` na pasta `pc/` utilizando `parec` / `pactl` (PulseAudio/PipeWire) nativos do Linux, sem necessidade de instalar bibliotecas Python.
 
 ---

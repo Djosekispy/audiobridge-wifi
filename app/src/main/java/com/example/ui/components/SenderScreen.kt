@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.service.AudioSourceType
 import com.example.utils.NetworkUtils
@@ -33,13 +34,14 @@ fun SenderScreen(
     errorMessage: String?,
     audioSourceType: AudioSourceType,
     onIpChange: (String) -> Unit,
+    onBroadcastClick: () -> Unit,
     onAudioSourceChange: (AudioSourceType) -> Unit,
     onStartClick: () -> Unit,
     onStopClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val isValidIp = NetworkUtils.isValidIpAddress(targetIp)
+    val isValidIp = NetworkUtils.isValidIpList(targetIp)
 
     val statusColor by animateColorAsState(
         targetValue = when {
@@ -82,7 +84,6 @@ fun SenderScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Tabs secundárias no topo (estilo linha/tab simples)
             TopUnderlineTabs(
                 options = sourceOptions,
                 selectedValue = audioSourceType,
@@ -110,12 +111,14 @@ fun SenderScreen(
                         ) {
                             IpAddressField(
                                 ip = targetIp,
-                                placeholder = "IP do receptor (ex: 192.168.1.15)",
+                                placeholder = "IP(s) do receptor (ex: 192.168.1.15)",
                                 isValidIp = isValidIp,
                                 enabled = !isTransmitting,
                                 testTag = "target_ip_input",
                                 context = context,
-                                onIpChange = onIpChange
+                                onIpChange = onIpChange,
+                                onBroadcastClick = onBroadcastClick,
+                                keyboardType = KeyboardType.Ascii
                             )
                         }
 
@@ -147,12 +150,14 @@ fun SenderScreen(
                     ) {
                         IpAddressField(
                             ip = targetIp,
-                            placeholder = "IP do receptor (ex: 192.168.1.15)",
+                            placeholder = "IP(s) do receptor (ex: 192.168.1.15)",
                             isValidIp = isValidIp,
                             enabled = !isTransmitting,
                             testTag = "target_ip_input",
                             context = context,
-                            onIpChange = onIpChange
+                            onIpChange = onIpChange,
+                            onBroadcastClick = onBroadcastClick,
+                            keyboardType = KeyboardType.Ascii
                         )
 
                         StudioActionButton(

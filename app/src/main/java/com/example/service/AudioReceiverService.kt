@@ -61,6 +61,7 @@ class AudioReceiverService : Service() {
     private var tcpClientSocket: Socket? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     private val jitterBuffer = JitterBuffer()
     private val isTcpStreamingActive = AtomicBoolean(false)
@@ -190,6 +191,18 @@ class AudioReceiverService : Service() {
                 wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AudioBridge::WifiLock")
             }.apply {
                 acquire()
+            }
+        }
+
+        if (multicastLock == null) {
+            try {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                multicastLock = wifiManager.createMulticastLock("AudioBridge::ReceiverMulticastLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "MulticastLock indisponível: ${e.message}")
             }
         }
     }
@@ -367,6 +380,7 @@ class AudioReceiverService : Service() {
         try {
             val socket = DatagramSocket(port).apply {
                 reuseAddress = true
+                broadcast = true
                 receiveBufferSize = 1024 * 1024
                 soTimeout = 2000
             }
@@ -582,6 +596,15 @@ class AudioReceiverService : Service() {
             Log.e(TAG, "Erro ao libertar WifiLock", e)
         }
         wifiLock = null
+
+        try {
+            multicastLock?.let {
+                if (it.isHeld) it.release()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao libertar MulticastLock", e)
+        }
+        multicastLock = null
     }
 
     override fun onDestroy() {
