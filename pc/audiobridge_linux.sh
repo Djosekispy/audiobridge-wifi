@@ -37,6 +37,7 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [[ -z "${PULSE_SERVER:-}" && -S "${XDG_RUNTIME_DIR}/pulse/native" ]]; then
     export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
 fi
+export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-20}"
 
 usage() {
     cat <<EOF
@@ -451,12 +452,31 @@ def pulse_env():
     env = os.environ.copy()
     env["LC_ALL"] = "C"
     env["LANG"] = "C"
+    env["PULSE_LATENCY_MSEC"] = "20"
     runtime_dir = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     env["XDG_RUNTIME_DIR"] = runtime_dir
     pulse_sock = os.path.join(runtime_dir, "pulse", "native")
     if not env.get("PULSE_SERVER") and os.path.exists(pulse_sock):
         env["PULSE_SERVER"] = f"unix:{pulse_sock}"
     return env
+
+
+def supports_process_time(tool, env):
+    try:
+        out = subprocess.check_output([tool, "--help"], text=True, stderr=subprocess.STDOUT, env=env)
+        return "--process-time-msec" in out
+    except Exception:
+        return False
+
+
+def write_all_fd(fd, data):
+    view = memoryview(data)
+    total = 0
+    while total < len(view):
+        written = os.write(fd, view[total:])
+        if written <= 0:
+            raise BrokenPipeError("Pipe fechado")
+        total += written
 
 
 def get_network_interfaces():
@@ -678,7 +698,7 @@ class LinuxAudioBridgeEngine:
         return new_ips
 
     def _add_client(self):
-        q = queue.Queue(maxsize=25)
+        q = queue.Queue(maxsize=4)
         with self._lock:
             self._clients.append(q)
         self._emit_update()
@@ -806,11 +826,12 @@ class LinuxAudioBridgeEngine:
             "--rate=44100",
             "--channels=2",
             "--latency-msec=20",
-            "-d",
-            monitor_src,
         ]
+        if supports_process_time("parec", env):
+            cmd.append("--process-time-msec=10")
+        cmd.extend(["-d", monitor_src])
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env)
         except Exception as exc:
             self._last_error = f"Falha ao iniciar parec: {exc}"
             self._log(f"[!] {self._last_error}")
@@ -821,9 +842,10 @@ class LinuxAudioBridgeEngine:
 
         def capture_worker():
             leftover = b""
+            stdout_fd = proc.stdout.fileno()
             try:
                 while not self._stop_event.is_set():
-                    chunk = proc.stdout.read(3528)
+                    chunk = os.read(stdout_fd, 1764)
                     if not chunk:
                         break
                     data = leftover + chunk
@@ -849,6 +871,8 @@ class LinuxAudioBridgeEngine:
             q = self._add_client()
             try:
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+                conn.settimeout(1.5)
                 while not self._stop_event.is_set():
                     try:
                         data = q.get(timeout=0.4)
@@ -868,6 +892,7 @@ class LinuxAudioBridgeEngine:
         def tcp_server():
             srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
             try:
                 srv.bind(("0.0.0.0", self.port))
                 srv.listen(8)
@@ -901,9 +926,10 @@ class LinuxAudioBridgeEngine:
                 sock = None
                 try:
                     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
                     sock.settimeout(4.0)
                     sock.connect((target_ip, self.port))
-                    sock.settimeout(None)
+                    sock.settimeout(1.5)
                     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self._log(f"[✓] Ligado a {target_ip}:{self.port}")
                     while not self._stop_event.is_set():
@@ -970,15 +996,20 @@ class LinuxAudioBridgeEngine:
             self._src_mod_id = None
             self._log("[✓] Fonte virtual criada: Monitor of AudioBridge_Saida_Interna")
 
+        pacat_cmd = [
+            "pacat", "--playback",
+            "--device=AudioBridge_VirtualMic_Sink",
+            "--rate=44100", "--channels=2", "--format=s16le", "--latency-msec=20",
+        ]
+        if supports_process_time("pacat", env):
+            pacat_cmd.append("--process-time-msec=10")
+
         try:
             proc = subprocess.Popen(
-                [
-                    "pacat", "--playback",
-                    "--device=AudioBridge_VirtualMic_Sink",
-                    "--rate=44100", "--channels=2", "--format=s16le", "--latency-msec=30",
-                ],
+                pacat_cmd,
                 stdin=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                bufsize=0,
                 env=env,
             )
             self._proc = proc
@@ -991,6 +1022,8 @@ class LinuxAudioBridgeEngine:
         def udp_mic_worker():
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+            stdin_fd = proc.stdin.fileno() if proc.stdin else None
             try:
                 sock.bind(("0.0.0.0", self.port))
                 sock.settimeout(0.8)
@@ -998,12 +1031,11 @@ class LinuxAudioBridgeEngine:
                 while not self._stop_event.is_set():
                     try:
                         data, _ = sock.recvfrom(8192)
-                        if len(data) > 8 and proc.stdin:
+                        if len(data) > 8 and stdin_fd is not None:
                             pcm = data[8:]
                             aligned = len(pcm) - (len(pcm) % 4)
                             if aligned > 0:
-                                proc.stdin.write(pcm[:aligned])
-                                proc.stdin.flush()
+                                write_all_fd(stdin_fd, pcm[:aligned])
                     except socket.timeout:
                         continue
                     except (OSError, BrokenPipeError):
@@ -1464,15 +1496,29 @@ if [[ "$MODE" == "mic" ]]; then
     echo "    No telemóvel: escolha '$PC_NAME' na aba Canais e prima Emitir."
     echo "    Dica: digite 'r' + Enter para Reload de IP se mudar de rede. Ctrl+C para sair."
 
-    # Recebe UDP na porta 5000, remove o cabeçalho de 8 bytes e envia PCM para pacat
-    python3 - "$PORT" "$BEACON_PORT" "$PC_NAME" <<'PYEOF' | pacat --playback --device=AudioBridge_VirtualMic_Sink --rate=44100 --channels=2 --format=s16le --latency-msec=30
-import ipaddress, shutil, socket, subprocess, sys, threading
+    PACAT_PROC_FLAG=""
+    if [[ "$(pacat --help 2>&1 || true)" == *"--process-time-msec"* ]]; then
+        PACAT_PROC_FLAG="--process-time-msec=10"
+    fi
+
+    # Recebe UDP na porta 5000, remove o cabeçalho de 8 bytes e envia PCM sem buffering para pacat
+    python3 - "$PORT" "$BEACON_PORT" "$PC_NAME" <<'PYEOF' | PULSE_LATENCY_MSEC=20 pacat --playback --device=AudioBridge_VirtualMic_Sink --rate=44100 --channels=2 --format=s16le --latency-msec=20 ${PACAT_PROC_FLAG:+"$PACAT_PROC_FLAG"}
+import ipaddress, os, shutil, socket, subprocess, sys, threading
 
 port = int(sys.argv[1])
 beacon_port = int(sys.argv[2])
 pc_name = sys.argv[3]
 stop = threading.Event()
 beacon_wake = threading.Event()
+
+def write_all_fd(fd, data):
+    view = memoryview(data)
+    total = 0
+    while total < len(view):
+        written = os.write(fd, view[total:])
+        if written <= 0:
+            raise BrokenPipeError("Pipe fechado")
+        total += written
 
 def get_net_targets():
     items = []
@@ -1546,8 +1592,9 @@ threading.Thread(target=tty_reload_listener, daemon=True).start()
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
 sock.bind(("0.0.0.0", port))
-out = sys.stdout.buffer
+out_fd = sys.stdout.fileno()
 
 try:
     while True:
@@ -1556,8 +1603,7 @@ try:
             pcm = data[8:]
             aligned = len(pcm) - (len(pcm) % 4)
             if aligned > 0:
-                out.write(pcm[:aligned])
-                out.flush()
+                write_all_fd(out_fd, pcm[:aligned])
 except (KeyboardInterrupt, BrokenPipeError):
     pass
 finally:
@@ -1593,9 +1639,14 @@ echo "=============================================================="
 echo "  Dica: digite 'r' + Enter para Reload de IP se mudar de rede."
 echo "  Prima Ctrl+C para terminar."
 
-parec --format=s16le --rate=44100 --channels=2 --latency-msec=20 -d "$MONITOR_SOURCE" | \
+PAREC_PROC_FLAG=""
+if [[ "$(parec --help 2>&1 || true)" == *"--process-time-msec"* ]]; then
+    PAREC_PROC_FLAG="--process-time-msec=10"
+fi
+
+PULSE_LATENCY_MSEC=20 parec --format=s16le --rate=44100 --channels=2 --latency-msec=20 ${PAREC_PROC_FLAG:+"$PAREC_PROC_FLAG"} -d "$MONITOR_SOURCE" | \
 python3 - "$PORT" "$BEACON_PORT" "$PC_NAME" "$CONNECT_IPS" <<'PYEOF'
-import ipaddress, queue, shutil, socket, subprocess, sys, threading
+import ipaddress, os, queue, shutil, socket, subprocess, sys, threading
 
 port = int(sys.argv[1])
 beacon_port = int(sys.argv[2])
@@ -1642,7 +1693,7 @@ def get_net_targets():
     return items or [(None, "255.255.255.255")]
 
 def add_client():
-    q = queue.Queue(maxsize=25)
+    q = queue.Queue(maxsize=4)
     with lock:
         clients.append(q)
     return q
@@ -1671,9 +1722,14 @@ def serve_client(conn, addr):
     q = add_client()
     try:
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+        conn.settimeout(1.5)
         while not stop.is_set():
-            data = q.get()
-            conn.sendall(data)
+            try:
+                data = q.get(timeout=0.4)
+                conn.sendall(data)
+            except queue.Empty:
+                continue
     except OSError:
         pass
     finally:
@@ -1687,6 +1743,7 @@ def serve_client(conn, addr):
 def tcp_server():
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
     srv.bind(("0.0.0.0", port))
     srv.listen(8)
     srv.settimeout(1.0)
@@ -1706,9 +1763,10 @@ def push_worker(target_ip):
         sock = None
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
             sock.settimeout(4.0)
             sock.connect((target_ip, port))
-            sock.settimeout(None)
+            sock.settimeout(1.5)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             print(f"[✓] Ligado a {target_ip}:{port}", file=sys.stderr, flush=True)
             while not stop.is_set():
@@ -1769,11 +1827,11 @@ else:
 
 threading.Thread(target=tty_reload_listener, daemon=True).start()
 
-stdin = sys.stdin.buffer
+stdin_fd = sys.stdin.fileno()
 leftover = b""
 try:
     while not stop.is_set():
-        chunk = stdin.read(3528)
+        chunk = os.read(stdin_fd, 1764)
         if not chunk:
             break
         data = leftover + chunk
