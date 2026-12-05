@@ -272,7 +272,7 @@ def prio(iface, ip):
 
 if shutil.which("ip"):
     try:
-        out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], text=True, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], universal_newlines=True, stderr=subprocess.DEVNULL)
         items = []
         for line in out.splitlines():
             parts = line.split()
@@ -289,7 +289,7 @@ if shutil.which("ip"):
 
 if not results and shutil.which("hostname"):
     try:
-        out = subprocess.check_output(["hostname", "-I"], text=True, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(["hostname", "-I"], universal_newlines=True, stderr=subprocess.DEVNULL)
         for tok in out.split():
             try:
                 addr = ipaddress.IPv4Address(tok)
@@ -463,7 +463,7 @@ def pulse_env():
 
 def supports_process_time(tool, env):
     try:
-        out = subprocess.check_output([tool, "--help"], text=True, stderr=subprocess.STDOUT, env=env)
+        out = subprocess.check_output([tool, "--help"], universal_newlines=True, stderr=subprocess.STDOUT, env=env)
         return "--process-time-msec" in out
     except Exception:
         return False
@@ -497,7 +497,7 @@ def get_network_interfaces():
         try:
             out = subprocess.check_output(
                 ["ip", "-4", "-o", "addr", "show", "scope", "global", "up"],
-                text=True,
+                universal_newlines=True,
                 stderr=subprocess.DEVNULL,
             )
             for line in out.splitlines():
@@ -525,7 +525,7 @@ def get_network_interfaces():
 
     if not entries and shutil.which("hostname"):
         try:
-            out = subprocess.check_output(["hostname", "-I"], text=True, stderr=subprocess.DEVNULL)
+            out = subprocess.check_output(["hostname", "-I"], universal_newlines=True, stderr=subprocess.DEVNULL)
             for tok in out.split():
                 try:
                     addr = ipaddress.IPv4Address(tok)
@@ -561,7 +561,7 @@ def list_audio_sinks():
     sinks = []
     default_sink = ""
     try:
-        out = subprocess.check_output(["pactl", "get-default-sink"], text=True, stderr=subprocess.DEVNULL, env=env).strip()
+        out = subprocess.check_output(["pactl", "get-default-sink"], universal_newlines=True, stderr=subprocess.DEVNULL, env=env).strip()
         if out not in ("", "@DEFAULT_SINK@", "(null)", "none", "auto_null"):
             default_sink = out
     except Exception:
@@ -569,7 +569,7 @@ def list_audio_sinks():
 
     if not default_sink:
         try:
-            info = subprocess.check_output(["pactl", "info"], text=True, stderr=subprocess.DEVNULL, env=env)
+            info = subprocess.check_output(["pactl", "info"], universal_newlines=True, stderr=subprocess.DEVNULL, env=env)
             for line in info.splitlines():
                 if line.startswith("Default Sink:"):
                     cand = line.split(":", 1)[1].strip()
@@ -580,7 +580,7 @@ def list_audio_sinks():
             pass
 
     try:
-        short = subprocess.check_output(["pactl", "list", "short", "sinks"], text=True, stderr=subprocess.DEVNULL, env=env)
+        short = subprocess.check_output(["pactl", "list", "short", "sinks"], universal_newlines=True, stderr=subprocess.DEVNULL, env=env)
         for line in short.splitlines():
             cols = line.split()
             if len(cols) >= 2:
@@ -618,7 +618,7 @@ def resolve_monitor_for_sink(selected_sink=""):
         if name != "auto_null":
             return f"{name}.monitor"
     try:
-        sources = subprocess.check_output(["pactl", "list", "short", "sources"], text=True, stderr=subprocess.DEVNULL, env=env)
+        sources = subprocess.check_output(["pactl", "list", "short", "sources"], universal_newlines=True, stderr=subprocess.DEVNULL, env=env)
         for state in ("RUNNING", "IDLE", "SUSPENDED", ""):
             for line in sources.splitlines():
                 cols = line.split()
@@ -970,7 +970,7 @@ class LinuxAudioBridgeEngine:
                     "sink_name=AudioBridge_VirtualMic_Sink",
                     "sink_properties=device.description=AudioBridge_Saida_Interna",
                 ],
-                text=True,
+                universal_newlines=True,
                 stderr=subprocess.PIPE,
                 env=env,
             ).strip()
@@ -987,7 +987,7 @@ class LinuxAudioBridgeEngine:
                     "source_name=AudioBridge_VirtualMic",
                     "source_properties=device.description=AudioBridge_Microfone",
                 ],
-                text=True,
+                universal_newlines=True,
                 stderr=subprocess.PIPE,
                 env=env,
             ).strip()
@@ -1525,7 +1525,7 @@ def get_net_targets():
     seen = set()
     if shutil.which("ip"):
         try:
-            out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], text=True, stderr=subprocess.DEVNULL)
+            out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], universal_newlines=True, stderr=subprocess.DEVNULL)
             for line in out.splitlines():
                 parts = line.split()
                 if len(parts) >= 4:
@@ -1542,7 +1542,7 @@ def get_net_targets():
             pass
     if not items and shutil.which("hostname"):
         try:
-            for tok in subprocess.check_output(["hostname", "-I"], text=True, stderr=subprocess.DEVNULL).split():
+            for tok in subprocess.check_output(["hostname", "-I"], universal_newlines=True, stderr=subprocess.DEVNULL).split():
                 try:
                     if not ipaddress.IPv4Address(tok).is_loopback and tok not in seen:
                         o = tok.split(".")
@@ -1663,7 +1663,7 @@ def get_net_targets():
     seen = set()
     if shutil.which("ip"):
         try:
-            out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], text=True, stderr=subprocess.DEVNULL)
+            out = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "scope", "global", "up"], universal_newlines=True, stderr=subprocess.DEVNULL)
             for line in out.splitlines():
                 parts = line.split()
                 if len(parts) >= 4:
@@ -1680,7 +1680,7 @@ def get_net_targets():
             pass
     if not items and shutil.which("hostname"):
         try:
-            for tok in subprocess.check_output(["hostname", "-I"], text=True, stderr=subprocess.DEVNULL).split():
+            for tok in subprocess.check_output(["hostname", "-I"], universal_newlines=True, stderr=subprocess.DEVNULL).split():
                 try:
                     if not ipaddress.IPv4Address(tok).is_loopback and tok not in seen:
                         o = tok.split(".")
