@@ -61,11 +61,13 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
 
 ---
 
-## 🚀 Como Compilar e Executar
+## 🚀 Como Compilar e Instalar
 
+### No Android
 1. Clone o repositório:
    ```bash
    git clone https://github.com/Djosekispy/audiobridge-wifi.git
+   cd audiobridge-wifi
    ```
 2. Abra o projecto no **Android Studio (Ladybug ou mais recente)**.
 3. Ligue o(s) dispositivo(s) Android via USB ou Wi-Fi ADB.
@@ -76,6 +78,14 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
    ```
 5. Instale a aplicação no(s) dispositivo(s) — ou descarregue o APK pronto diretamente na secção **Releases** do GitHub (gerado automaticamente por tag `v*` via `.github/workflows/release.yml`).
    - *(Para assinar Releases com chave própria em produção, configure os secrets `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD` e `KEY_PASSWORD` no repositório.)*
+
+### No Linux (PC)
+Na raiz do repositório clonado, dê permissão de execução e execute o instalador para criar o comando `audiobridge` e o ícone clicável no menu de aplicações / Área de Trabalho:
+```bash
+chmod +x pc/audiobridge_linux.sh pc/instalar_linux.sh
+./pc/instalar_linux.sh
+```
+*(Para actualizar após novas alterações no código, basta voltar a correr `./pc/instalar_linux.sh`. Para remover, execute `./pc/audiobridge_linux.sh --uninstall`.)*
 
 ---
 
