@@ -87,12 +87,19 @@ Com a **AudioBridge**, qualquer telemóvel Android sobresselente pode ser transf
    - Aparece um ícone discreto na **área de notificação do Windows** (barra de tarefas) com controlo de *Iniciar/Parar*, cópia rápida do IP, troca de modo e envio directo para múltiplos IPs (`192.168.1.20, 192.168.1.21`).
    - Em um ou mais telemóveis, abra **Canais** e toque no seu PC (ou use **Receptor → Computador** com o IP do PC).
    - *(Para abrir em consola em vez de ícone na barra de tarefas, execute `powershell -ExecutionPolicy Bypass -File pc/AudioBridgeWin.ps1 -NoTray`.)*
-2. **Em Linux (Script nativo sem dependências)**:
-   - Torne executável uma vez (`chmod +x pc/audiobridge_linux.sh`) e execute:
+2. **Em Linux (Script nativo sem dependências + Ícone clicável)**:
+   - Para instalar com **ícone clicável** no menu de aplicações e na Área de Trabalho (inclui janela gráfica com botão **↻ Reload IP**):
      ```bash
-     ./pc/audiobridge_linux.sh
+     chmod +x pc/audiobridge_linux.sh pc/instalar_linux.sh
+     ./pc/instalar_linux.sh
+     ```
+   - Ou executar directamente pelo terminal:
+     ```bash
+     ./pc/audiobridge_linux.sh        # Modo terminal (digite 'r' + Enter para Reload de IP)
+     ./pc/audiobridge_linux.sh --gui  # Abre janela gráfica com Reload de IP e selecção de saída
      ```
    - Para enviar directamente para vários telemóveis: `./pc/audiobridge_linux.sh --connect 192.168.1.20,192.168.1.21`.
+   - Para indicar uma saída manualmente: `./pc/audiobridge_linux.sh --device NOME_DA_SAIDA`.
 3. **Via Cabo USB (latência mínima)**:
    - Execute no PC: `adb forward tcp:5000 tcp:5000`
    - Na app, vá a **Receptor** → **Computador**, introduza `127.0.0.1` e prima **Ouvir**.
